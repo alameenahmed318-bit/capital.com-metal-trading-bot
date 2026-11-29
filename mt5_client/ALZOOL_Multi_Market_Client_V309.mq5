@@ -579,6 +579,9 @@ bool ApplyMasterLossExit(const string response)
    string side=JsonField(response,"master_loss_exit_side");
    StringReplace(side,"\"","");
    if(side!="BUY" && side!="SELL") return false;
+   string exitReason=JsonField(response,"master_loss_exit_reason");
+   StringReplace(exitReason,"\"","");
+   if(exitReason!="CONFIRMED_M1_STRUCTURE_REVERSAL") return false;
    long expires=(long)StringToInteger(JsonField(response,"master_loss_exit_expires"));
    long now=(long)TimeGMT();
    if(expires<=now || expires-now>8) return false;
@@ -616,7 +619,7 @@ bool ApplyMasterLossExit(const string response)
    g_masterLossPauseUntil=GetTickCount64()+10000;
    Print("AL-ZOOL MASTER LOSS EXIT | side=",side," | count=",count,
          " | floating_net_before_commission=",DoubleToString(net,2),
-         " | reason=FRESH_MASTER_REVERSAL_NEGATIVE_BASKET");
+         " | reason=",exitReason);
    for(int i=0;i<count;i++)
    {
       if((long)TimeGMT()>=expires || OrdersTotal()>0 ||
