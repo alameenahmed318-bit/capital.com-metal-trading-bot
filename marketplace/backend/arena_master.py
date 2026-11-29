@@ -14,11 +14,24 @@ def num(v,default=0.0):
     except (ValueError,TypeError,OverflowError):return default
 def context(cid,item):
     d=item.get("strategy_decision") or {}
-    bar=int(num(d.get("bar_time")))
+    decision_bar=int(num(d.get("bar_time")))
     symbol=item.get("symbol")
     stamp=item.get("received_at")
-    if not supported_market_symbol(symbol) or str(item.get("timeframe")).upper() not in ("M1","PERIOD_M1") or not stamp or not 0<=time.time()-stamp.timestamp()<=30 or not 60<=time.time()-bar<=120:
-        return {"status":"NO_CURRENT_M1"}
+    now=time.time()
+    if not supported_market_symbol(symbol) or str(item.get("timeframe")).upper() not in ("M1","PERIOD_M1"):
+        return {"status":"NO_CURRENT_M1","reason":"WRONG_MARKET_OR_TIMEFRAME"}
+    if not stamp or not 0<=now-stamp.timestamp()<=30:
+        return {"status":"NO_CURRENT_M1","reason":"STALE_TERMINAL_SNAPSHOT"}
+    # Forecasts are independent of strategy calculation. Use the latest
+    # confirmed closed M1 from this fresh terminal snapshot, not an older
+    # strategy result. Execution still requires an exact decision bar match.
+    closed=[c for c in item.get("closed_candles") or [] if isinstance(c,dict)]
+    bar=int(max((num(c.get("time")) for c in closed),default=0))
+    reported=int(num(item.get("last_m1_closed_open")))
+    if not bar or not 60<=now-bar<120:
+        return {"status":"NO_CURRENT_M1","reason":"WAITING_FOR_CLOSED_M1"}
+    if (reported and reported!=bar) or decision_bar>bar:
+        return {"status":"NO_CURRENT_M1","reason":"BAR_TIMESTAMP_MISMATCH"}
     tick=item.get("tick") or {}
     bid=num(tick.get("bid"));ask=num(tick.get("ask"));point=num(tick.get("point_size") or (item.get("metadata") or {}).get("point_size"))
     if bid<=0 or ask<bid or point<=0:return {"status":"NO_VALID_QUOTE"}
@@ -75,7 +88,7 @@ def accept(cid,item,body):
 def evidence(cid,decision):
     key=(cid,decision.get("symbol"),int(num(decision.get("bar_time"))))
     with LOCK:r=CACHE.get(key)
-    if not r or not 60<=time.time()-key[2]<=120 or time.time()-r["received_at"]>60:
+    if not r or not 60<=time.time()-key[2]<120 or time.time()-r["received_at"]>60:
         return {"status":"NO_FRESH_EVIDENCE","execution_authorized":False}
     vals=list(r["models"].values())
     avg=sum(vals)/len(vals) if vals else None
