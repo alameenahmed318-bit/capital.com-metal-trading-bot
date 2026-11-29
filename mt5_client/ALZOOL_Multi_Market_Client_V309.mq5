@@ -52,7 +52,11 @@ struct StrategyPositionLink
 bool g_online=false;
 bool g_serverTradingEnabled=false;
 bool g_marketSettingsReady=false;
-datetime g_lastHistoryAttempt=0;
+ulong g_nextHistoryAttemptMs=0;
+int g_historyRetrySeconds=60;
+string g_pendingHistoryBody="";
+datetime g_pendingHistoryLastBar=0;
+int g_pendingHistoryCount=0;
 string g_cachedClosedDealsJson=",\"closed_deals\":[]";
 ulong g_lastClosedDealsBuildMs=0;
 bool g_closedDealsDirty=true;
@@ -1363,6 +1367,10 @@ void AppendCandle(string &out,const MqlRates &bar,int digits)
 bool SendHistoricalBatch()
 {
    if(!ConnectionReady()) return false;
+   static datetime lastUploadedClosedBar=0;
+   // Keep exactly one bounded pending batch until the server confirms saving it.
+   if(StringLen(g_pendingHistoryBody)==0)
+   {
    MqlRates rates[];
    ArraySetAsSeries(rates,true);
    // Historical sync is lower priority than live trading/telemetry.
@@ -1374,7 +1382,6 @@ bool SendHistoricalBatch()
       Print("AL-ZOOL history upload skipped: only ",copied," closed bars are available.");
       return false;
    }
-   static datetime lastUploadedClosedBar=0;
    if(lastUploadedClosedBar>0 && rates[0].time<=lastUploadedClosedBar)
       return true; // Do not resend unchanged historical ranges every 15 minutes.
 
@@ -1406,24 +1413,34 @@ bool SendHistoricalBatch()
       sent++;
    }
    body+="]}";
+   g_pendingHistoryBody=body;
+   g_pendingHistoryCount=sent;
+   g_pendingHistoryLastBar=rates[0].time;
+   }
 
    char data[],result[];
-   StringToCharArray(body,data,0,WHOLE_ARRAY,CP_UTF8);
+   StringToCharArray(g_pendingHistoryBody,data,0,WHOLE_ARRAY,CP_UTF8);
    if(ArraySize(data)>0) ArrayResize(data,ArraySize(data)-1);
    string headers="Content-Type: application/json\r\nAuthorization: Bearer "+ConnectionKey()+"\r\n";
    string response_headers;
    ResetLastError();
    int code=WebRequest("POST",BaseUrl()+"/v1/terminal-history/batch/"+ConnectionId(),
-                       headers,6000,data,result,response_headers);
+                       headers,3000,data,result,response_headers);
    string response=CharArrayToString(result,0,-1,CP_UTF8);
-   if(code!=200)
+   bool accepted=(JsonField(response,"accepted")=="true");
+   int saved=(int)JsonDouble(response,"candles_saved",-1);
+   if(code!=200 || !accepted || saved!=g_pendingHistoryCount)
    {
-      Print("AL-ZOOL historical upload failed: HTTP=",code," err=",GetLastError(),
+      Print("AL-ZOOL historical upload pending: HTTP=",code," err=",GetLastError(),
+            " saved=",saved," expected=",g_pendingHistoryCount,
             " body=",StringSubstr(response,0,400));
       return false;
    }
-   lastUploadedClosedBar=rates[0].time;
-   Print("AL-ZOOL historical candles uploaded: ",sent," bars (bounded noncritical sync).");
+   lastUploadedClosedBar=g_pendingHistoryLastBar;
+   Print("AL-ZOOL historical candles uploaded: ",g_pendingHistoryCount," bars (confirmed).");
+   g_pendingHistoryBody="";
+   g_pendingHistoryCount=0;
+   g_pendingHistoryLastBar=0;
    return true;
 }
 
@@ -2007,12 +2024,23 @@ void OnTimer()
       PollCentralActions();
       g_lastActionPollMs=GetTickCount64();
    }
-   if(g_lastHistoryAttempt==0 || TimeCurrent()-g_lastHistoryAttempt>=InpHistoryUploadMinutes*60)
+   // At most one historical request per timer cycle; no sleeps or tight retry loops.
+   // Schedule from a monotonic clock after the foreground work has completed.
+   if(g_online && GetTickCount64()>=g_nextHistoryAttemptMs)
    {
-      g_lastHistoryAttempt=TimeCurrent();
-      SendHistoricalBatch();
+      if(SendHistoricalBatch())
+      {
+         g_historyRetrySeconds=60;
+         g_nextHistoryAttemptMs=GetTickCount64()+(ulong)InpHistoryUploadMinutes*60000;
+      }
+      else
+      {
+         g_nextHistoryAttemptMs=GetTickCount64()+(ulong)g_historyRetrySeconds*1000;
+         Print("AL-ZOOL historical retry in ",g_historyRetrySeconds," seconds; live polling continues.");
+         g_historyRetrySeconds=(int)MathMin(300,g_historyRetrySeconds*2);
+      }
    }
-   Comment("AL-ZOOL MT5 LIVE CLIENT V3.09\n",g_status,
+   Comment("AL-ZOOL MT5 LIVE CLIENT V3.10\n",g_status,
            "\nCentral AI: ",g_aiSignal," (",DoubleToString(g_aiConfidence*100.0,1),"%)",
            "\n",g_aiReason,
            "\nProfit mode: ",(g_smartProfitMode?"SMART":"FIXED"),
