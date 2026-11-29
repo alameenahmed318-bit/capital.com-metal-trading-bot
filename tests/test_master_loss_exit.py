@@ -26,9 +26,25 @@ class MasterLossExitTest(unittest.TestCase):
     def test_positive_basket(self):
         self.s["positions"][1]["profit"]=3
         self.assertEqual(self.run_policy()["master_loss_exit_side"],"WAIT")
-    def test_stale_unapproved_nonowner(self):
-        for changes in ({"fresh":False},{"review":{"approved":False}},{"owner":False},{"mode":"HYBRID"}):
+    def test_stale_nonowner(self):
+        for changes in ({"fresh":False},{"owner":False},{"mode":"HYBRID"}):
             self.assertEqual(self.run_policy(**changes)["master_loss_exit_side"],"WAIT")
+    def test_entry_rejected_does_not_block_exit(self):
+        self.d["decision"]="WAIT"
+        self.d["master"]["balanced_entry"]={"approved":False,"model_direction":"SELL",
+            "model_conviction":-.5,"evidence_mass":.15,"used_models":["CatBoost"]}
+        self.assertEqual(self.run_policy(review={"approved":False})["master_loss_exit_side"],"BUY")
+
+    def test_no_fresh_model_evidence(self):
+        self.d["master"]["balanced_entry"]={"model_direction":"SELL",
+            "model_conviction":-.5,"evidence_mass":0,"used_models":[]}
+        self.assertEqual(self.run_policy()["master_loss_exit_side"],"WAIT")
+
+    def test_conflicting_model_direction(self):
+        self.d["master"]["balanced_entry"]={"model_direction":"SELL",
+            "model_conviction":.5,"evidence_mass":.15,"used_models":["CatBoost"]}
+        self.assertEqual(self.run_policy()["master_loss_exit_side"],"WAIT")
+
     def test_real_and_demo(self):
         for mode in ("REAL","DEMO","CONTEST"):
             self.s["account"]["trade_mode"]=mode
