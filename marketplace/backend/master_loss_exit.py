@@ -28,6 +28,9 @@ def propose(decision, snapshot, review, mode, fresh, owner, now):
         valid=bool(trial.get("used_models") and mass is not None and mass>0 and conviction is not None)
         bias={"smart_profit_bias_valid":valid,"smart_profit_bias":conviction if valid else 0.0}
     else:
+        # Compatibility for older decision payloads without independent model evidence.
+        if review.get("approved") is not True:
+            return result
         direction=decision.get("decision")
         bias=master_bias(decision,fresh)
     if direction not in ("BUY","SELL") or decision.get("symbol")!=snapshot.get("symbol"):
