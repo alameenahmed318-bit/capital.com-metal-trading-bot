@@ -127,7 +127,7 @@ def performance_profile(rows):
     and exit spread; do not subtract it twice. Commission/slippage are not
     observed for hypothetical model trades; report this explicitly.
     """
-    factors={};statuses={};counts={};means={};prior=.75
+    factors={};statuses={};counts={};means={};fallback_qualified={};prior=.75
     for n in NAMES:
         outcomes=[];last_end=-1
         for r in sorted(rows[-600:],key=lambda x:num(x.get("at"),-1)):
@@ -151,11 +151,24 @@ def performance_profile(rows):
             factor=max(.15,min(1.5,prior+mean*len(q)/(len(q)+60)))
             status="REDUCED" if factor<.60 else "STRONGER" if factor>.90 else "ADAPTIVE"
         factors[n]=factor;statuses[n]=status
+        # Require two positive chronological groups after spread and stress.
+        recent=q[-60:];fallback_qualified[n]=(len(recent)==60 and
+            sum(v-.15 for v in recent[:30])>0 and sum(v-.15 for v in recent[30:])>0)
     total=sum(factors.values())
     return {"weights":{n:factors[n]/total for n in NAMES},"statuses":statuses,"counts":counts,
-            "mean_after_spread_atr":means,"factors":factors,
+            "mean_after_spread_atr":means,"factors":factors,"fallback_qualified":fallback_qualified,
             "weight_basis":{n:"QUOTE_AFTER_SPREAD" if counts[n]>=30 else "PRIOR_NOT_EARNED" for n in NAMES},
             "metric":"MATURED_ONE_MINUTE_BID_ASK_PROXY_NOT_REALIZED_PNL"}
+
+def fallback_forecasts(row,profile):
+    """No native ML imports. Allow independently qualified monitored forecasts.
+    Missing or unqualified observations remain learning evidence only.
+    """
+    raw=row.get("raw") or {}
+    horizons=row.get("horizons") or {}
+    earned=profile.get("fallback_qualified") or {}
+    return {n:v for n,v in all_forecasts(row).items() if n in raw or
+            (earned.get(n) is True and horizons.get(n)==1)}
 
 def vector(row,excluded=()):
     x=[];forecasts=all_forecasts(row)
