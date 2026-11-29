@@ -68,3 +68,28 @@ def post_close_m1_confirmation(last_close, m1_closed_bar, decision_bar, now):
     result.update({"approved":True,"state":"CONFIRMED",
                    "reason_ar":"أُغلقت شمعة M1 كاملة بعد آخر صفقة؛ تم تحديث قرار الاستراتيجيات وHybrid AI"})
     return result
+
+
+
+def master_reentry_confirmation(snapshot, decision, now, *, master_approved, fresh, owner_master):
+    """Use the current MASTER review instead of a fixed full-candle delay.
+    Bind any expedited authorization to the exit seen by the server.
+    Legacy terminals retain their existing confirmation behavior.
+    """
+    baseline=post_close_m1_confirmation(snapshot.get("last_closed_deal_time"),
+        snapshot.get("last_m1_closed_open"),decision.get("bar_time"),now)
+    baseline["master_reentry_close_time"]=0
+    if baseline["approved"] or baseline["state"]=="WAIT_CLOCK":
+        return baseline
+    if not (owner_master and snapshot.get("master_fast_reentry_capable") is True
+            and master_approved and fresh and decision.get("decision") in ("BUY","SELL")
+            and decision.get("symbol")==snapshot.get("symbol")):
+        return baseline
+    received=snapshot.get("received_at")
+    received_ts=_timestamp(received.timestamp() if isinstance(received,datetime) else received)
+    close=baseline["last_close_time"]
+    if received_ts<close:
+        return baseline
+    return {**baseline,"approved":True,"state":"MASTER_REENTRY",
+            "master_reentry_close_time":close,
+            "reason_ar":"الماستر وافق على إعادة الدخول من تحليل حديث بعد الإغلاق دون انتظار شمعة كاملة"}
