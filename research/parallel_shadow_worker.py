@@ -70,7 +70,7 @@ def fit(b,epochs,paused=(),slippage_points=None):
         if name not in NAMES:continue
         try:
             torch.manual_seed(42);m=maker();opt=torch.optim.AdamW(m.parameters(),lr=.001)
-            for _ in range(0 if name=="GRU" else epochs):
+            for _ in range(0 if name in ("GRU","LSTM Multi","TCN","Patch Transformer") else epochs):
                 for ix in torch.randperm(len(x)).split(128):
                     q=x[ix];q=q[:,:,:1] if name=="LSTM" else q
                     loss=nn.functional.smooth_l1_loss(m(q),y[ix]);opt.zero_grad();loss.backward();opt.step()
@@ -83,7 +83,7 @@ def fit(b,epochs,paused=(),slippage_points=None):
                 s=np.where(abs(pv)>t,np.sign(pv),0.);n=int(np.count_nonzero(s))
                 if n>=20:options.append((float((s*truth-(s!=0)*cost).sum()),t))
             thresholds[name]=max(options)[1] if options else .05
-            if name in ("LSTM Multi","GRU"):
+            if name in ("LSTM Multi","GRU","TCN","Patch Transformer"):
                 # Chronological validation and later untouched holdout, with
                 # non-overlapping 3-minute outcomes. Refit from scratch below.
                 from adviser_validation import select_threshold,metrics
@@ -103,19 +103,24 @@ def fit(b,epochs,paused=(),slippage_points=None):
                 vy=[float(np.sign(p)*ys[i]-costs[i]) for p,i in zip(pv,vi)]
                 t=select_threshold(vp,vy,20)
                 report=metrics([abs(float(p)) for p in pt],[float(np.sign(p)*ys[i]-costs[i]) for p,i in zip(pt,ti)],t,20) if t is not None else {"eligible":False}
-                print(name,"RETEST",report,"threshold",t,flush=True)
+                print(name,"RETEST",report,"threshold",t,"raw_exact_zero",float(np.mean(pt==0)),"raw_std",float(np.std(pt)),flush=True)
                 thresholds[name]=t if report["eligible"] else float("inf")
             models[name]=m
             print(name,"FIT_SHADOW",len(x),"threshold",thresholds[name],flush=True)
         except Exception as e:print(name,"UNAVAILABLE",type(e).__name__,flush=True)
     forest=IsolationForest(n_estimators=64,contamination=.03,n_jobs=1,random_state=42).fit(x.numpy().reshape(len(x),-1)) if USE_ANOMALY else None
     return models,forest,thresholds
-def predict(fitted,b,paused=(),monitor=None):
+def predict(fitted,b,paused=(),monitor=None,diagnostics=None):
     x,atr=feature(b);q=torch.tensor(x[None]);models,forest,thresholds=fitted;out={}
     with torch.no_grad():
         for name,m in models.items():
             v=float(m(q[:,:,:1] if name=="LSTM" else q)[0])
             if math.isfinite(v):
+                if diagnostics is not None:
+                    threshold=thresholds.get(name,.05)
+                    diagnostics[name]={"raw_forecast":v,"threshold":threshold if math.isfinite(threshold) else None,
+                        "signal_status":"MONITOR_ONLY" if name in paused or math.isinf(threshold) else
+                            "WAIT_LOW_EDGE" if abs(v)<=threshold else "SIGNAL"}
                 if name in paused or math.isinf(thresholds.get(name,0.)):
                     if monitor is not None:monitor[name]=max(-6.,min(6.,v))
                 else:out[name]=max(-6.,min(6.,v)) if abs(v)>thresholds.get(name,.05) else 0.
@@ -234,12 +239,12 @@ def main(email=None,password=None,argv=None):
                     fresh=[r for r in d["outcomes"].get(name,[]) if r[0]>=until]
                     if pause_model(fresh,now):d["pause_until"][name]=now+21600
                 paused=[n for n,v in d["pause_until"].items() if float(v)>now]
-                monitor={}
-                pred,scale=predict(fits[market][1],b,paused,monitor)
+                monitor={};diagnostics={}
+                pred,scale=predict(fits[market][1],b,paused,monitor,diagnostics)
                 payload={}
                 for name,v in {**monitor,**pred}.items():
                     q=d["outcomes"].get(name,[])
-                    payload[name]={"forecast":v,"monitor_only":name in monitor,"samples":len(q),"accuracy":sum(t[1] for t in q)/len(q) if q else None,"net_atr":sum(t[2] for t in q) if q else None}
+                    payload[name]={**diagnostics.get(name,{}),"forecast":v,"monitor_only":name in monitor,"samples":len(q),"accuracy":sum(t[1] for t in q)/len(q) if q else None,"net_atr":sum(t[2] for t in q) if q else None}
                 report={**reports.get(market,{}),"persisted_samples":sum(len(q) for q in d["outcomes"].values()),
                     "paused":[n for n,v in d["pause_until"].items() if float(v)>now]}
                 cal=calibrators.get(market)
