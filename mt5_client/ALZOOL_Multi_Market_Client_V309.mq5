@@ -174,7 +174,8 @@ bool FreshM1ConfirmedAfterClose(const long decisionBar)
    return true;
 }
 
-void ExecuteCentralEntry(const string direction,const long decisionBar,const double confidence,const int strategyId,const int combinationId,const double referencePrice,const double signalATR,const string reason);
+void ExecuteCentralEntry(const string direction,const long decisionBar,const double confidence,const int strategyId,const int combinationId,const double referencePrice,const double signalATR,const string reason,const double masterStop);
+double MasterProtectiveStop(const string side,const MqlTick &tick,const double price);
 bool ClosePositionTicket(const ulong ticket,const string scope);
 
 string MtfDirection(const ENUM_TIMEFRAMES tf,const int fastHandle,const int slowHandle)
@@ -379,7 +380,7 @@ bool IsSafeMarketAccount()
    return true;
 }
 
-bool ExecuteOneCentralAction(const string side,const string action,const double requestedLots,const long barTime)
+bool ExecuteOneCentralAction(const string side,const string action,const double requestedLots,const long barTime,const double masterStop)
 {
    if(g_groupClosePending) return false;
    if(!InpEnableCentralTrading || !InpEnableCentralPositionManagement || !g_serverTradingEnabled)
@@ -435,8 +436,9 @@ bool ExecuteOneCentralAction(const string side,const string action,const double 
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol,tick) || tick.ask<=0.0 || tick.bid<=0.0)
       return false;
-   double sl=0.0; // No stop loss when the owner has disabled it in the dashboard.
-   if(g_serverStopLossEnabled)
+   double sl=0.0;
+   if(InpOwnerMode) sl=MasterProtectiveStop(side,tick,masterStop);
+   else if(g_serverStopLossEnabled)
    {
       int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
       double stopLevel=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*_Point;
@@ -573,7 +575,13 @@ bool PollCentralActions()
    long claimExpires=(long)StringToInteger(JsonField(confirmed,"expires_at_unix"));
    if(claimSide!=side || claimAction!=action || MathAbs(confirmedLots-lots)>1e-6 ||
       claimExpires<=(long)TimeGMT()) return false;
-   return ExecuteOneCentralAction(side,action,lots,bar);
+   double masterStop=JsonDouble(confirmed,"master_stop_price",0.0);
+   long stopExpires=(long)StringToInteger(JsonField(confirmed,"master_stop_expires"));
+   long stopBar=(long)StringToInteger(JsonField(confirmed,"master_stop_bar"));
+   if(InpOwnerMode && (masterStop<=0 || stopBar!=bar || stopExpires<=(long)TimeGMT() ||
+      stopExpires-(long)TimeGMT()>8))
+   { Print("AL-ZOOL MASTER ACTION WAIT: no fresh protection plan"); return false; }
+   return ExecuteOneCentralAction(side,action,lots,bar,masterStop);
 }
 
 // MASTER makes the directional exit proposal; the terminal validates only
@@ -715,7 +723,15 @@ bool PollCentralDecision()
    g_masterReentryBar=ready?parsed_bar:0;
    if(ApplyMasterLossExit(response)) return true;
    if(GetTickCount64()<g_masterLossPauseUntil) return true;
-   if(ready && InpEnableCentralTrading && g_serverTradingEnabled && IsSupportedMarketSymbol(_Symbol) && IsSafeMarketAccount()) ExecuteCentralEntry(signal,parsed_bar,parsed_confidence,parsed_strategy,parsed_combination,entry_reference_price,entry_atr,reason);
+   double masterStop=JsonDouble(response,"master_stop_price",0.0);
+   long stopExpires=(long)StringToInteger(JsonField(response,"master_stop_expires"));
+   long stopBar=(long)StringToInteger(JsonField(response,"master_stop_bar"));
+   if(ready && InpOwnerMode && (masterStop<=0 || stopBar!=parsed_bar || stopExpires<=authorization_now || stopExpires-authorization_now>8))
+   {
+      ready=false;
+      Print("AL-ZOOL MASTER ENTRY WAIT: no fresh protection plan");
+   }
+   if(ready && InpEnableCentralTrading && g_serverTradingEnabled && IsSupportedMarketSymbol(_Symbol) && IsSafeMarketAccount()) ExecuteCentralEntry(signal,parsed_bar,parsed_confidence,parsed_strategy,parsed_combination,entry_reference_price,entry_atr,reason,masterStop);
    return true;
 }
 
@@ -768,7 +784,7 @@ bool NewOrderRiskAllowed(const string side,const double lots,const MqlTick &tick
    double price=(side=="BUY"?tick.ask:tick.bid);
    ENUM_ORDER_TYPE type=(side=="BUY"?ORDER_TYPE_BUY:ORDER_TYPE_SELL);
    double distance=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*_Point;
-   if(!g_serverStopLossEnabled || !MathIsValidNumber(equity) || equity<=0 ||
+   if((!InpOwnerMode && !g_serverStopLossEnabled) || !MathIsValidNumber(equity) || equity<=0 ||
       !MathIsValidNumber(sl) || sl<=0 ||
       (side=="BUY" && sl>=tick.bid-distance) || (side=="SELL" && sl<=tick.ask+distance))
    { Print("AL-ZOOL RISK BLOCK: protective stop required"); return false; }
@@ -818,6 +834,16 @@ double ProtectiveStop(const string side,const MqlTick &tick,const double distanc
    return NormalizeDouble(p,_Digits);
 }
 
+// Round away from the market. Do not silently invent a substitute stop.
+double MasterProtectiveStop(const string side,const MqlTick &tick,const double price)
+{
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
+   double distance=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*_Point;
+   if(!MathIsValidNumber(price) || price<=0 || step<=0) return 0.0;
+   double sl=NormalizeDouble(side=="BUY"?MathFloor(price/step)*step:MathCeil(price/step)*step,_Digits);
+   if((side=="BUY" && sl>=tick.bid-distance) || (side=="SELL" && sl<=tick.ask+distance)) return 0.0;
+   return sl;
+}
 int CountAlzoolPositions()
 {
    int count=0;
@@ -870,7 +896,7 @@ bool IsCentralActionDirectionAllowed(const string side,const string action)
 }
 void ExecuteCentralEntry(const string direction,const long decisionBar,const double confidence,
                          const int strategyId,const int combinationId,const double referencePrice,
-                         const double signalATR,const string reason)
+                         const double signalATR,const string reason,const double masterStop)
 {
    if(g_groupClosePending) return; // Never reopen exposure during group closure.
    if(g_recoveryCycleActive || RecoveryHasOpenTrade()) return;
@@ -939,7 +965,7 @@ void ExecuteCentralEntry(const string direction,const long decisionBar,const dou
    g_trade.SetExpertMagicNumber(InpTradeMagic);
    g_trade.SetDeviationInPoints(InpDeviationPoints);
    g_trade.SetTypeFillingBySymbol(_Symbol);
-   sl=ProtectiveStop(direction,tick,slDist);
+   sl=(InpOwnerMode?MasterProtectiveStop(direction,tick,masterStop):ProtectiveStop(direction,tick,slDist));
    if(!NewOrderRiskAllowed(direction,lots,tick,sl)) return;
    bool sent=false;
    if(direction=="BUY")
@@ -973,6 +999,7 @@ void ManagePositionAddons()
 }
 void ManageEntryTrailing()
 {
+   if(InpOwnerMode) return; // Only the master may propose a revised owner stop.
    if(!g_marketSettingsReady || !IsSafeMarketAccount() || !InpUseTrailing || !g_serverStopLossEnabled || g_atrHandle==INVALID_HANDLE) return;
    double atr[]; ArraySetAsSeries(atr,true);
    if(CopyBuffer(g_atrHandle,0,1,1,atr)!=1 || atr[0]<=0.0) return;
