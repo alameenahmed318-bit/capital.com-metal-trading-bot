@@ -29,6 +29,7 @@ from auto_research import schedule as schedule_automatic_research
 from central_action_protocol import propose as propose_central_action, claim as claim_central_action
 from telemetry_persistence import queue_closed_deals
 from trade_event_outbox import receive as receive_trade_events
+from terminal_risk_policy import check as terminal_risk_check
 from connection_resilience import database_call, DiagnosticQueue
 from report_cache import archive_read, cutoff as report_cutoff
 from system_readiness import owner_readiness, position_management_status, entry_execution_status
@@ -1250,6 +1251,10 @@ class Handler(SimpleHTTPRequestHandler):
             if not confirmation["approved"]:
                 gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
                       "expires_at_unix":0,"reason_ar":confirmation["reason_ar"]}
+            if not terminal_risk_check(item):
+                ready=False
+                gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
+                      "expires_at_unix":0,"reason_ar":"تحديث الإكسبرت وحماية حجم الصفقة مطلوبان قبل فتح مراكز جديدة"}
             council_event=build_council_event(client_id,decision,gate,trading_enabled)
             queue_ai_diagnostic_event(council_event)
             bar_time=int(finite_number(decision.get("bar_time",0)))
@@ -2789,6 +2794,8 @@ class Handler(SimpleHTTPRequestHandler):
                 CONNECTIONS[client_id]={"client_id":client_id,"account":safe,"connected":True,
                     "symbol":str(data.get("symbol",""))[:40],"timeframe":str(data.get("timeframe",""))[:20],
                     "terminal_build":int(finite_number(data.get("terminal_build",0))),
+                    "risk_guard_required":True,
+                    "terminal_risk_policy":data.get("terminal_risk_policy") if isinstance(data.get("terminal_risk_policy"),dict) else {},
                     "mt5_position_management_enabled":(data.get("mt5_position_management_enabled")
                         if isinstance(data.get("mt5_position_management_enabled"),bool) else None),
                     "mt5_central_trading_enabled":(data.get("mt5_central_trading_enabled")
