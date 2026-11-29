@@ -1,4 +1,4 @@
-"""Explicit MASTER loss-exit proposal; opt-in demo client only.
+"""Explicit MASTER loss-exit proposal; no account-type restriction.
 Reuses the existing fresh MASTER direction review, not a calibrated exit model.
 No order execution, fixed cash stop, or changes to emergency SL.
 """
@@ -16,7 +16,6 @@ def propose(decision, snapshot, review, mode, fresh, owner, now):
     result={"master_loss_exit_side":"WAIT","master_loss_exit_keys":"",
             "master_loss_exit_expires":0,"master_loss_exit_reason":"NO_FRESH_MASTER_EXIT"}
     if (not owner or mode!="MASTER" or not fresh
-        or (snapshot.get("account") or {}).get("trade_mode")!="DEMO"
         or snapshot.get("recovery_cycle_active") is True
         or snapshot.get("orders") or review.get("approved") is not True):
         return result
