@@ -40,6 +40,7 @@ from client_access import (PUBLIC_UI_ASSETS, PROTECTED_OWNER_ASSETS, OWNER_READ_
                            basic_settings)
 from groq_advisor import verify_credentials as verify_groq_credentials
 from smart_profit_advice import master_bias, profit_settings_for_terminal
+import master_loss_exit
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPABASE_URL=os.getenv("SUPABASE_URL","").rstrip("/")
@@ -1255,6 +1256,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "bar_time":bar_time,"entry_reference_price":finite_number(decision.get("entry_reference_price",0.0)),
                 "entry_atr":finite_number(decision.get("entry_atr",0.0)),"execution_ready":ready,"trading_enabled":trading_enabled,
                 **master_bias(decision,bar_fresh),"minimum_confidence":None,"entry_review":review_report,
+                **master_loss_exit.propose(decision,item,review_report,mode,bar_fresh,terminal_is_owner(client_id),datetime.now(timezone.utc).timestamp()),
                 "entry_council_mode":mode,"master":decision.get("master",{}),
                 # Retain the old wire key for compatibility, but this route is no longer demo-only.
                 "master_direct_demo":False,
