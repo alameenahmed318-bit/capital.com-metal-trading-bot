@@ -26,7 +26,10 @@ def accept(uid,market,ctx,data,now=None):
         accuracy=number(m.get("accuracy"),0,1)
         net=number(m.get("net_atr"),-100000,100000)
         rows[name]={"horizon":1 if data.get("horizon")==1 else 3,"forecast":forecast,"samples":int(samples or 0),"accuracy":accuracy,"net_atr":net,
-                    "status":"MONITOR_ONLY" if m.get("monitor_only") is True else "SHADOW_ONLY","weight":0.}
+                    "status":"MONITOR_ONLY" if m.get("monitor_only") is True else "SHADOW_ONLY","weight":0.,
+                    "raw_forecast":number(m.get("raw_forecast"),-1000000,1000000),
+                    "threshold":number(m.get("threshold"),0,6),
+                    "signal_status":m.get("signal_status") if m.get("signal_status") in ("MONITOR_ONLY","WAIT_LOW_EDGE","SIGNAL") else "NOT_REPORTED"}
     if not rows:return {"accepted":False,"reason":"NO_VALID_MODELS","execution_authorized":False}
     # Diagnostic family budgets only. Never allow ensemble to double count its components.
     for family,names in FAMILIES.items():
