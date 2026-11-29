@@ -1,4 +1,4 @@
-"""Smart profit advice: direction evidence only; no order authorization."""
+"""Master-directed profit exits and direction evidence; local safety remains independent."""
 import math
 def number(value):
     try:
@@ -23,6 +23,50 @@ def master_bias(decision, fresh):
         return {"smart_profit_bias":0.0,"smart_profit_bias_valid":False}
     bias=max(-1.,min(1.,(buy-sell)/max(1.,abs(buy)+abs(sell))))
     return {"smart_profit_bias":round(bias,6),"smart_profit_bias_valid":True}
+
+
+def master_profit_exit(decision, snapshot, fresh, mode, settings, now):
+    """Explicit per-side MASTER decision tied to exact observed basket.
+    No new positions, no entry-gate dependency, and no close on stale evidence.
+    This policy uses the existing unified model scores, not a separately trained exit model.
+    """
+    out = {"smart_profit_master_valid": False,
+           "smart_profit_buy_action": "HOLD", "smart_profit_sell_action": "HOLD",
+           "smart_profit_buy_key": "", "smart_profit_sell_key": ""}
+    pm = settings.get("position_management") or {}
+    received = snapshot.get("received_at")
+    if (mode != "MASTER" or pm.get("profit_close_mode") != "SMART"
+            or snapshot.get("smart_profit_runner_version") != 309
+            or snapshot.get("recovery_cycle_active") is True
+            or received is None or not 0 <= (now-received).total_seconds() <= 5):
+        return out
+    evidence = master_bias(decision, fresh)
+    if not evidence["smart_profit_bias_valid"]:
+        return out
+    bias = evidence["smart_profit_bias"]
+    symbol = snapshot.get("symbol")
+    rows = snapshot.get("positions") or []
+    out["smart_profit_master_valid"] = True
+    for side, side_type, support in (("buy", 0, bias), ("sell", 1, -bias)):
+        basket = []
+        for p in rows:
+            if not isinstance(p, dict) or p.get("symbol") != symbol or number(p.get("type")) != side_type:
+                continue
+            ticket = str(p.get("ticket") or "")
+            volume, profit, swap = (number(p.get(k)) for k in ("volume", "profit", "swap"))
+            if not ticket.isascii() or not ticket.isdigit() or volume is None or volume <= 0 or profit is None or swap is None:
+                basket = []
+                break
+            basket.append((int(ticket), volume, profit+swap))
+        if not basket or len({p[0] for p in basket}) != len(basket):
+            continue
+        basket.sort()
+        out["smart_profit_"+side+"_key"] = "".join(f"{t}:{v:.8f};" for t,v,_ in basket)
+        # AI evidence leads the discretionary exit; no fixed cash target.
+        # MT5 independently verifies current net after known commissions.
+        if support <= -0.35 and sum(p[2] for p in basket) > 0:
+            out["smart_profit_"+side+"_action"] = "CLOSE"
+    return out
 
 
 def profit_settings_for_terminal(settings, snapshot):
