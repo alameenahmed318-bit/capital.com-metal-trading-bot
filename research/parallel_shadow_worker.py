@@ -142,9 +142,10 @@ def main(email=None,password=None,argv=None):
     if password is None:password=getpass.getpass("Owner password: ")
     token=arena.login(email,password);renew=time.monotonic()+1500
     markets=arena.MARKETS if a.market=="BOTH" else (a.market,)
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     from urllib.error import HTTPError
     executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix="parallel-train")
+    context_pool=ThreadPoolExecutor(max_workers=max(1,len(markets)),thread_name_prefix="parallel-context")
     fits={};last={};nextfit={};state={};reports={};calibrators={};paths={};scopes={}
     jobs={};retry={};status_log={}
     markets=tuple(sorted(markets,key=lambda m:m!="XAUUSD"))
@@ -193,9 +194,12 @@ def main(email=None,password=None,argv=None):
                 except Exception as exc:
                     nextfit[market]=time.monotonic()+120
                     print(market,"TRAIN_BACKGROUND_ERROR",type(exc).__name__,getattr(exc,"code",""),str(exc)[:160],flush=True)
-            if time.monotonic()<retry.get(market,0):continue
+        polls={context_pool.submit(arena.live_context,market,token,last.get(market),scopes.get(market,("",None))[1],timeout=6):market
+               for market in markets if time.monotonic()>=retry.get(market,0)}
+        for future in as_completed(polls):
+            market=polls[future]
             try:
-                ctx=arena.live_context(market,token,last.get(market),scopes.get(market,("",None))[1],timeout=6)
+                ctx=future.result()
                 if ctx.get("status")=="UNCHANGED":continue
                 if ctx.get("status")!="READY":
                     note(market,"context","CONTEXT",ctx.get("status","UNKNOWN"));continue
@@ -258,5 +262,6 @@ def main(email=None,password=None,argv=None):
                 note(market,"error","SHADOW_ERROR",type(e).__name__,str(e)[:160])
         time.sleep(1)
     finally:
+        context_pool.shutdown(wait=False,cancel_futures=True)
         executor.shutdown(wait=False,cancel_futures=True)
 if __name__=="__main__":main()
