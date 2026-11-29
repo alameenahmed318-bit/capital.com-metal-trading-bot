@@ -1441,6 +1441,127 @@ string TradeSourceFromComment(const string comment)
    return "UNKNOWN";
 }
 
+// Durable broker receipt spool. HTTP remains on the heartbeat, never callback.
+string EventFilePart(string value)
+{
+   string safe="";
+   for(int i=0;i<StringLen(value);i++)
+   {
+      ushort ch=StringGetCharacter(value,i);
+      bool ok=(ch>=48 && ch<=57)||(ch>=65 && ch<=90)||(ch>=97 && ch<=122)||ch==45||ch==95;
+      safe+=(ok?StringSubstr(value,i,1):"_");
+   }
+   return safe;
+}
+string TradeEventPrefix()
+{
+   return "AZEVENT_"+EventFilePart(ConnectionId())+"_"+
+          EventFilePart(AccountInfoString(ACCOUNT_SERVER))+"_"+
+          (string)AccountInfoInteger(ACCOUNT_LOGIN)+"_"+EventFilePart(_Symbol)+"_"+
+          (string)InpTradeMagic+"_";
+}
+bool IsTradeEventId(const string id)
+{
+   if(StringLen(id)<2 || StringLen(id)>21) return false;
+   if(StringSubstr(id,0,1)!="O" && StringSubstr(id,0,1)!="D") return false;
+   for(int i=1;i<StringLen(id);i++)
+   {
+      ushort ch=StringGetCharacter(id,i);
+      if(ch<48 || ch>57) return false;
+   }
+   return true;
+}
+bool SaveTradeEvent(const string id,const string json)
+{
+   if(!IsTradeEventId(id) || !ConnectionReady()) return false;
+   int h=FileOpen(TradeEventPrefix()+id+".azevent",FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON,0,CP_UTF8);
+   if(h==INVALID_HANDLE)
+   { Print("AL-ZOOL EVENT OUTBOX WRITE FAILED ",id," ",GetLastError()); return false; }
+   uint n=FileWriteString(h,json);
+   FileFlush(h);FileClose(h);
+   if(n==0) { Print("AL-ZOOL EVENT OUTBOX EMPTY ",id); return false; }
+   return true;
+}
+string CollectTradeEvents()
+{
+   string prefix=TradeEventPrefix(),file="",body="[";
+   long handle=FileFindFirst(prefix+"*.azevent",file,FILE_COMMON);
+   if(handle==INVALID_HANDLE) return "[]";
+   int count=0;
+   do
+   {
+      if(count>=32) break;
+      int h=FileOpen(file,FILE_READ|FILE_TXT|FILE_ANSI|FILE_COMMON,0,CP_UTF8);
+      if(h==INVALID_HANDLE) continue;
+      string json=FileReadString(h);
+      FileClose(h);
+      if(StringLen(json)<5 || StringLen(json)>4096 || StringSubstr(json,0,1)!="{") continue;
+      if(count>0) body+=",";
+      body+=json;count++;
+   } while(FileFindNext(handle,file));
+   FileFindClose(handle);
+   return body+"]";
+}
+void AckTradeEvents(const string response)
+{
+   string ack=JsonField(response,"trade_event_ack");
+   StringReplace(ack,"\"","");
+   string ids[];
+   int n=StringSplit(ack,StringGetCharacter(";",0),ids);
+   for(int i=0;i<n;i++)
+      if(IsTradeEventId(ids[i]))
+         FileDelete(TradeEventPrefix()+ids[i]+".azevent",FILE_COMMON);
+}
+bool QueueBrokerDealEvent(const ulong deal)
+{
+   if(deal==0 || HistoryDealGetString(deal,DEAL_SYMBOL)!=_Symbol ||
+      (ulong)HistoryDealGetInteger(deal,DEAL_MAGIC)!=InpTradeMagic) return false;
+   long kind=HistoryDealGetInteger(deal,DEAL_TYPE);
+   if(kind!=DEAL_TYPE_BUY && kind!=DEAL_TYPE_SELL) return false;
+   long entry=HistoryDealGetInteger(deal,DEAL_ENTRY);
+   string eventType="";
+   if(entry==DEAL_ENTRY_IN) eventType="TRADE_OPENED";
+   else if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY) eventType="TRADE_CLOSED";
+   else if(entry==DEAL_ENTRY_INOUT) eventType="TRADE_REVERSED";
+   else return false;
+   string tag=HistoryDealGetString(deal,DEAL_COMMENT);
+   string id="D"+(string)deal;
+   string source=(entry==DEAL_ENTRY_IN?TradeSourceFromComment(tag):"UNKNOWN");
+   int strategy=(entry==DEAL_ENTRY_IN?StrategyIdFromComment(tag):0);
+   string json="{\"id\":\""+id+"\",\"event_type\":\""+eventType+
+       "\",\"symbol\":\""+JsonEscape(_Symbol)+"\",\"deal_ticket\":\""+(string)deal+
+       "\",\"order_ticket\":\""+(string)HistoryDealGetInteger(deal,DEAL_ORDER)+"\",\"position_id\":\""+
+       (string)HistoryDealGetInteger(deal,DEAL_POSITION_ID)+
+       "\",\"magic\":\""+(string)InpTradeMagic+"\",\"broker_time\":"+
+       (string)HistoryDealGetInteger(deal,DEAL_TIME)+",\"entry\":"+(string)entry+
+       ",\"volume\":"+JNum(HistoryDealGetDouble(deal,DEAL_VOLUME),8)+
+       ",\"price\":"+JNum(HistoryDealGetDouble(deal,DEAL_PRICE),_Digits)+
+       ",\"comment\":\""+JsonEscape(tag)+"\",\"source\":\""+source+
+       "\",\"strategy_id\":"+(string)strategy+"}";
+   return SaveTradeEvent(id,json);
+}
+void QueueBrokerOrderReceipt(const MqlTradeRequest &request,const MqlTradeResult &result)
+{
+   if(request.action!=TRADE_ACTION_DEAL || request.symbol!=_Symbol || request.magic!=InpTradeMagic) return;
+   if(result.retcode!=TRADE_RETCODE_DONE && result.retcode!=TRADE_RETCODE_DONE_PARTIAL &&
+      result.retcode!=TRADE_RETCODE_PLACED) return;
+   ulong order=result.order;
+   if(order==0 && result.deal>0 && HistoryDealSelect(result.deal))
+      order=(ulong)HistoryDealGetInteger(result.deal,DEAL_ORDER);
+   if(order==0) { Print("AL-ZOOL ORDER RECEIPT MISSING BROKER TICKET"); return; }
+   string id="O"+(string)order;
+   string source=(request.position>0?"UNKNOWN":TradeSourceFromComment(request.comment));
+   string json="{\"id\":\""+id+"\",\"event_type\":\"ORDER_SENT\",\"symbol\":\""+
+      JsonEscape(_Symbol)+"\",\"order_ticket\":\""+(string)order+
+      "\",\"deal_ticket\":\""+(string)result.deal+"\",\"position_id\":\""+(string)request.position+
+      "\",\"magic\":\""+(string)request.magic+"\",\"broker_time\":"+(string)TimeTradeServer()+
+      ",\"retcode\":"+(string)result.retcode+",\"volume\":"+JNum(request.volume,8)+
+      ",\"price\":"+JNum(result.price,_Digits)+",\"comment\":\""+JsonEscape(request.comment)+
+      "\",\"source\":\""+source+"\",\"strategy_id\":"+
+      (string)(request.position>0?0:StrategyIdFromComment(request.comment))+"}";
+   SaveTradeEvent(id,json);
+}
+
 bool SendLiveSnapshot()
 {
    if(!ConnectionReady())
@@ -1710,6 +1831,8 @@ bool SendLiveSnapshot()
    body+=(historyRefreshed ? g_cachedClosedDealsJson :
       ",\"closed_deals\":[],\"closed_deals_unchanged\":true");
 
+   body+=",\"trade_events\":"+CollectTradeEvents();
+
    MqlTick tick;
    bool have_tick=SymbolInfoTick(_Symbol,tick);
    int digits=(int)SymbolInfoInteger(_Symbol,SYMBOL_DIGITS);
@@ -1764,6 +1887,7 @@ bool SendLiveSnapshot()
       return false;
    }
    string response=CharArrayToString(result,0,-1,CP_UTF8);
+   AckTradeEvents(response);
    g_status="متصل — تم إرسال بيانات الحساب والصفقات والشموع";
    // Distinguish server CPU time from end-to-end network time.
    // Report every 30 seconds (or when slow), without printing pairing keys.
@@ -1905,12 +2029,19 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                         const MqlTradeRequest &request,
                         const MqlTradeResult &result)
 {
+   if(trans.type==TRADE_TRANSACTION_REQUEST)
+   {
+      QueueBrokerOrderReceipt(request,result);
+      return;
+   }
    if(trans.type!=TRADE_TRANSACTION_DEAL_ADD || trans.deal==0)return;
    if(!HistoryDealSelect(trans.deal)) { g_closedDealsDirty=true; return; }
    if(HistoryDealGetString(trans.deal,DEAL_SYMBOL)!=_Symbol)return;
    long kind=HistoryDealGetInteger(trans.deal,DEAL_TYPE);
    if(kind!=DEAL_TYPE_BUY && kind!=DEAL_TYPE_SELL)return;
    long entry=HistoryDealGetInteger(trans.deal,DEAL_ENTRY);
+   QueueBrokerDealEvent(trans.deal);
+   g_closedDealsDirty=true;
    if(entry!=DEAL_ENTRY_OUT && entry!=DEAL_ENTRY_OUT_BY && entry!=DEAL_ENTRY_INOUT)return;
    RecordClosedDealTime((datetime)HistoryDealGetInteger(trans.deal,DEAL_TIME));
 }
