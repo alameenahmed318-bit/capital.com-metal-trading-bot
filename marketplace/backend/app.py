@@ -115,13 +115,10 @@ def sb(method,path,payload=None,bearer=None,admin=False,prefer=None):
             elif method=="POST":
                 if not isinstance(payload,dict):raise ValueError("Market-scoped identity required")
                 payload={**payload,"market":ENGINE_MARKET}
-    # Canonical settings table: isolate reads/writes by market in both lanes.
-    if path.split("?",1)[0]=="/rest/v1/alzool_engine_trade_settings":
-        if method in ("GET","PATCH","DELETE"):
-            path+=("&" if "?" in path else "?")+"market=eq."+ENGINE_MARKET
-        elif method=="POST":
-            if not isinstance(payload,dict):raise ValueError("Market-scoped settings required")
-            payload={**payload,"market":ENGINE_MARKET}
+    # DEMO REVIEW ONLY: preserve existing split settings until the owner
+    # explicitly approves the separate SQL migration and conflict resolution.
+    if path.split("?",1)[0]=="/rest/v1/alzool_engine_trade_settings" and ENGINE_MARKET=="BTCUSD":
+        path=path.replace("/rest/v1/alzool_engine_trade_settings","/rest/v1/alzool_btc_trade_settings",1)
     if not SUPABASE_URL: raise RuntimeError("SUPABASE_URL is not configured")
     if not btc_database_ready():
         raise RuntimeError("BTC_SUPABASE_PROJECT_MISMATCH: refusing to access the gold database")
@@ -1233,7 +1230,8 @@ class Handler(SimpleHTTPRequestHandler):
             confirmation=master_reentry_confirmation(item,decision,datetime.now(timezone.utc),
                 master_approved=review_report.get("approved") is True,fresh=bar_fresh,
                 owner_master=mode=="MASTER" and terminal_is_owner(client_id))
-            ready=bool(bar_fresh and gate.get("approved") and
+            demo_account=(item.get("account") or {}).get("trade_mode")=="DEMO"
+            ready=bool(demo_account and bar_fresh and gate.get("approved") and
                        (advisory_mode or ai_council["approved"]) and
                        risk_report["approved"] and direction_limit["approved"] and
                        confirmation["approved"])
@@ -1252,6 +1250,10 @@ class Handler(SimpleHTTPRequestHandler):
             if not confirmation["approved"]:
                 gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
                       "expires_at_unix":0,"reason_ar":confirmation["reason_ar"]}
+            if not demo_account:
+                ready=False
+                gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
+                      "expires_at_unix":0,"reason_ar":"نسخة المراجعة للتجربة فقط"}
             if not terminal_risk_check(item):
                 ready=False
                 gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
