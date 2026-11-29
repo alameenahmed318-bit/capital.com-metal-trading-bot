@@ -43,6 +43,7 @@ from client_access import (PUBLIC_UI_ASSETS, PROTECTED_OWNER_ASSETS, OWNER_READ_
 from groq_advisor import verify_credentials as verify_groq_credentials
 from smart_profit_advice import master_bias, profit_settings_for_terminal
 import master_loss_exit
+import master_stop_plan
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPABASE_URL=os.getenv("SUPABASE_URL","").rstrip("/")
@@ -1255,6 +1256,13 @@ class Handler(SimpleHTTPRequestHandler):
                 ready=False
                 gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
                       "expires_at_unix":0,"reason_ar":"تحديث الإكسبرت وحماية حجم الصفقة مطلوبان قبل فتح مراكز جديدة"}
+            stop_plan=master_stop_plan.plan(item,decision,signal,time.time()) if mode=="MASTER" and terminal_is_owner(client_id) else {}
+            if ready and mode=="MASTER" and terminal_is_owner(client_id) and not stop_plan.get("master_stop_price"):
+                ready=False
+                gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
+                      "expires_at_unix":0,"reason_ar":"الماستر ينتظر سياق السعر لتحديد الحماية الهيكلية"}
+            buy_protection=master_stop_plan.plan(item,decision,"BUY",time.time()) if mode=="MASTER" and terminal_is_owner(client_id) else {}
+            sell_protection=master_stop_plan.plan(item,decision,"SELL",time.time()) if mode=="MASTER" and terminal_is_owner(client_id) else {}
             council_event=build_council_event(client_id,decision,gate,trading_enabled)
             queue_ai_diagnostic_event(council_event)
             bar_time=int(finite_number(decision.get("bar_time",0)))
@@ -1276,7 +1284,10 @@ class Handler(SimpleHTTPRequestHandler):
                 "bar_time":bar_time,"entry_reference_price":finite_number(decision.get("entry_reference_price",0.0)),
                 "entry_atr":finite_number(decision.get("entry_atr",0.0)),"execution_ready":ready,"trading_enabled":trading_enabled,
                 **master_bias(decision,bar_fresh),"minimum_confidence":None,"entry_review":review_report,
-                **exit_report,
+                **exit_report,**stop_plan,
+                "master_buy_protection":buy_protection.get("master_stop_price",0),
+                "master_sell_protection":sell_protection.get("master_stop_price",0),
+                "master_protection_expires":min(buy_protection.get("master_stop_expires",0),sell_protection.get("master_stop_expires",0)),
                 "entry_council_mode":mode,"master":decision.get("master",{}),
                 # Retain the old wire key for compatibility, but this route is no longer demo-only.
                 "master_direct_demo":False,
