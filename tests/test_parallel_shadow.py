@@ -58,4 +58,18 @@ class TradeEventTests(unittest.TestCase):
         self.assertEqual(len(calls),2)
         self.assertEqual(calls[0][2],calls[1][2])
 
+class TerminalRiskReviewTests(unittest.TestCase):
+    def test_new_order_and_recovery_cap(self):
+        from terminal_risk_policy import check
+        p={"version":310,"per_order_lots":.5,"total_lots":1.,"entry_lot":.01}
+        item={"terminal_risk_policy":p,"positions":[{"volume":.3}],"orders":[{"volume":.2}]}
+        self.assertTrue(check(item))
+        self.assertTrue(check(item,.5))
+        self.assertFalse(check(item,.51))
+        self.assertFalse(check(item,35.13))
+        self.assertFalse(check({**item,"orders":[{"volume":.7}]}))
+        self.assertFalse(check({**item,"terminal_risk_policy":{**p,"per_order_lots":0}}))
+        self.assertFalse(check({**item,"terminal_risk_policy":{}}))
+        self.assertFalse(check({**item,"positions":[{"volume":float("nan")}]}))
+        self.assertFalse(check({**item,"positions":[{"volume":.001}]*200}))
 if __name__=="__main__":unittest.main()
