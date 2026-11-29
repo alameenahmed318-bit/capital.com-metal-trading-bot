@@ -23,8 +23,10 @@ input int InpCandlesToSend = 120;
 input group "إعدادات تنفيذ الدخول المركزي"
 input bool InpEnableCentralTrading = false;
 input bool InpEnableCentralPositionManagement = false;
-input double InpMaxCentralActionLots = 0.0; // 0 = no optional EA lot cap
-input double InpMaxCentralTotalLots = 0.0; // 0 = no optional EA exposure cap
+input double InpMaxCentralActionLots = 1.0; // review ceiling for all new orders, not a safe lot recommendation
+input double InpMaxCentralTotalLots = 1.0; // account-wide gross lots incl. pending orders
+input double InpMaxNewOrderRiskPct = 0.5; // review: account-currency loss at requested stop, % equity
+input double InpMaxAggregateRiskPct = 2.0; // review: aggregate loss at stops, % equity
 input double InpTradeLots = 0.01;
 input ulong InpTradeMagic = 26110801;
 input int InpMaxOpenPositions = 0; // 0 = no optional EA position cap
@@ -44,6 +46,7 @@ struct StrategyPositionLink
    long position_id;
    int strategy_id;
    string strategy_comment;
+   string trade_source;
 };
 
 bool g_online=false;
@@ -67,7 +70,7 @@ double g_smartPeak[2],g_smartCosts[2],g_smartArmCash[2];
 ulong g_smartBasketSince[2],g_smartWeakSince[2];
 double g_smartMasterBias=0.0;
 ulong g_smartMasterAt=0;
-bool g_serverStopLossEnabled=false;
+bool g_serverStopLossEnabled=true;
 bool g_recoveryEnabled=false;
 double g_recoveryLossTrigger=0.0;
 double g_recoveryProfitTarget=0.0; // Account-currency net group profit selected by owner; 0 = break-even
@@ -440,10 +443,10 @@ bool ExecuteOneCentralAction(const string side,const string action,const double 
          stopDistance=atr[0]*g_serverStopLossValue;
       }
       stopDistance=MathMax(stopDistance,stopLevel+_Point);
-      sl=side=="BUY"?NormalizeDouble(tick.ask-stopDistance,digits):
-                      NormalizeDouble(tick.bid+stopDistance,digits);
+      sl=ProtectiveStop(side,tick,stopDistance);
       if(sl<=0.0) return false;
    }
+   if(!NewOrderRiskAllowed(side,lots,tick,sl)) return false;
    ENUM_ORDER_TYPE orderType=(side=="BUY"?ORDER_TYPE_BUY:ORDER_TYPE_SELL);
    double intendedPrice=(side=="BUY"?tick.ask:tick.bid);
    double requiredMargin=0.0;
@@ -708,6 +711,25 @@ bool PollCentralDecision()
 
 double NormalizeTradeLots(double lots)
 {
+   if(!MathIsValidNumber(lots) || lots<=0 || lots>InpMaxCentralActionLots+1e-8) return 0.0;
+   double exposure=0.0;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong t=PositionGetTicket(i);
+      if(t==0 || !PositionSelectByTicket(t)) return 0.0;
+      double v=PositionGetDouble(POSITION_VOLUME);
+      if(!MathIsValidNumber(v) || v<=0) return 0.0;
+      exposure+=v;
+   }
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      if(OrderGetTicket(i)==0) return 0.0;
+      double v=OrderGetDouble(ORDER_VOLUME_CURRENT);
+      if(!MathIsValidNumber(v) || v<0) return 0.0;
+      exposure+=v;
+   }
+   if(!MathIsValidNumber(exposure) || exposure+lots>InpMaxCentralTotalLots+1e-8)
+   { Print("AL-ZOOL RISK BLOCK: total exposure ceiling"); return 0.0; }
    double minv=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),maxv=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX);
    double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
    if(step<=0.0) return 0.0;
@@ -718,6 +740,74 @@ double NormalizeTradeLots(double lots)
    int digits=2; if(step<0.01) digits=3; if(step<0.001) digits=4;
    return NormalizeDouble(lots,digits);
 }
+// Estimate cash exposure at the protective stop using the broker contract.
+// This is not a maximum possible loss: gaps, fees and slippage can increase it.
+bool StopRiskCash(const string symbol,const ENUM_ORDER_TYPE type,const double volume,
+                  const double price,const double sl,double &risk)
+{
+   double pnl=0.0;
+   if(!MathIsValidNumber(volume) || !MathIsValidNumber(price) || !MathIsValidNumber(sl) ||
+      volume<=0 || price<=0 || sl<=0 || !OrderCalcProfit(type,symbol,volume,price,sl,pnl) ||
+      !MathIsValidNumber(pnl)) return false;
+   risk=MathMax(0.0,-pnl);
+   return true;
+}
+bool NewOrderRiskAllowed(const string side,const double lots,const MqlTick &tick,const double sl)
+{
+   double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+   double price=(side=="BUY"?tick.ask:tick.bid);
+   ENUM_ORDER_TYPE type=(side=="BUY"?ORDER_TYPE_BUY:ORDER_TYPE_SELL);
+   double distance=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*_Point;
+   if(!g_serverStopLossEnabled || !MathIsValidNumber(equity) || equity<=0 ||
+      !MathIsValidNumber(sl) || sl<=0 ||
+      (side=="BUY" && sl>=tick.bid-distance) || (side=="SELL" && sl<=tick.ask+distance))
+   { Print("AL-ZOOL RISK BLOCK: protective stop required"); return false; }
+   double cash=0.0,margin=0.0;
+   if(!StopRiskCash(_Symbol,type,lots,price,sl,cash) || cash<=0 ||
+      cash>equity*InpMaxNewOrderRiskPct/100.0 ||
+      !OrderCalcMargin(type,_Symbol,lots,price,margin) || !MathIsValidNumber(margin) ||
+      margin<0 || margin>AccountInfoDouble(ACCOUNT_MARGIN_FREE))
+   { Print("AL-ZOOL RISK BLOCK: order loss or margin limit"); return false; }
+   double aggregate=cash;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong t=PositionGetTicket(i);
+      if(t==0 || !PositionSelectByTicket(t)) return false;
+      double risk=0.0;
+      ENUM_ORDER_TYPE existing=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY?ORDER_TYPE_BUY:ORDER_TYPE_SELL);
+      if(!StopRiskCash(PositionGetString(POSITION_SYMBOL),existing,PositionGetDouble(POSITION_VOLUME),
+                       PositionGetDouble(POSITION_PRICE_OPEN),PositionGetDouble(POSITION_SL),risk))
+      { Print("AL-ZOOL RISK BLOCK: existing position has unknown stop risk"); return false; }
+      aggregate+=risk;
+   }
+   for(int i=OrdersTotal()-1;i>=0;i--)
+   {
+      if(OrderGetTicket(i)==0) return false;
+      long k=OrderGetInteger(ORDER_TYPE);
+      ENUM_ORDER_TYPE existing;
+      if(k==ORDER_TYPE_BUY_LIMIT || k==ORDER_TYPE_BUY_STOP || k==ORDER_TYPE_BUY_STOP_LIMIT) existing=ORDER_TYPE_BUY;
+      else if(k==ORDER_TYPE_SELL_LIMIT || k==ORDER_TYPE_SELL_STOP || k==ORDER_TYPE_SELL_STOP_LIMIT) existing=ORDER_TYPE_SELL;
+      else return false;
+      double risk=0.0;
+      if(!StopRiskCash(OrderGetString(ORDER_SYMBOL),existing,OrderGetDouble(ORDER_VOLUME_CURRENT),
+                       OrderGetDouble(ORDER_PRICE_OPEN),OrderGetDouble(ORDER_SL),risk)) return false;
+      aggregate+=risk;
+   }
+   if(!MathIsValidNumber(aggregate) || aggregate>equity*InpMaxAggregateRiskPct/100.0)
+   { Print("AL-ZOOL RISK BLOCK: aggregate cash risk"); return false; }
+   return true;
+}
+double ProtectiveStop(const string side,const MqlTick &tick,const double distance)
+{
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
+   double minDistance=(double)SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)*_Point+_Point;
+   if(step<=0 || distance<=0 || !MathIsValidNumber(distance)) return 0.0;
+   double p=(side=="BUY"?MathMin(tick.ask-distance,tick.bid-minDistance):
+                         MathMax(tick.bid+distance,tick.ask+minDistance));
+   p=(side=="BUY"?MathFloor(p/step)*step:MathCeil(p/step)*step);
+   return NormalizeDouble(p,_Digits);
+}
+
 int CountAlzoolPositions()
 {
    int count=0;
@@ -839,15 +929,15 @@ void ExecuteCentralEntry(const string direction,const long decisionBar,const dou
    g_trade.SetExpertMagicNumber(InpTradeMagic);
    g_trade.SetDeviationInPoints(InpDeviationPoints);
    g_trade.SetTypeFillingBySymbol(_Symbol);
+   sl=ProtectiveStop(direction,tick,slDist);
+   if(!NewOrderRiskAllowed(direction,lots,tick,sl)) return;
    bool sent=false;
    if(direction=="BUY")
    {
-      if(g_serverStopLossEnabled) sl=NormalizeDouble(tick.ask-slDist,digits);
       sent=g_trade.Buy(lots,_Symbol,0.0,sl,tp,"ALZOOL-S"+IntegerToString(strategyId)+"-C"+IntegerToString(combinationId));
    }
    else
    {
-      if(g_serverStopLossEnabled) sl=NormalizeDouble(tick.bid+slDist,digits);
       sent=g_trade.Sell(lots,_Symbol,0.0,sl,tp,"ALZOOL-S"+IntegerToString(strategyId)+"-C"+IntegerToString(combinationId));
    }
    uint rc=g_trade.ResultRetcode();
@@ -1342,6 +1432,15 @@ int StrategyIdFromComment(const string comment)
    return (sid>=1 && sid<=200 ? sid : 0);
 }
 
+string TradeSourceFromComment(const string comment)
+{
+   if(StringFind(comment,"ALZOOL-RECOVERY")==0) return "RECOVERY";
+   if(StringFind(comment,"ALZOOL-ADD")==0) return "ADDON";
+   if(StringFind(comment,"ALZOOL-COOL")==0) return "COOLING";
+   if(StrategyIdFromComment(comment)>0) return "ENTRY";
+   return "UNKNOWN";
+}
+
 bool SendLiveSnapshot()
 {
    if(!ConnectionReady())
@@ -1467,7 +1566,8 @@ bool SendLiveSnapshot()
             if(entry_order>0) entry_comment=HistoryOrderGetString(entry_order,ORDER_COMMENT);
          }
          int strategy_id=StrategyIdFromComment(entry_comment);
-         if(position_id<=0 || strategy_id<1) continue;
+         string trade_source=TradeSourceFromComment(entry_comment);
+         if(position_id<=0) continue;
          int found=-1;
          for(int q=0;q<strategy_link_count;q++)
             if(strategy_links[q].position_id==position_id){found=q;break;}
@@ -1475,10 +1575,18 @@ bool SendLiveSnapshot()
          {
             ArrayResize(strategy_links,strategy_link_count+1);
             found=strategy_link_count++;
+            strategy_links[found].position_id=position_id;
+            strategy_links[found].strategy_id=strategy_id;
+            strategy_links[found].strategy_comment=entry_comment;
+            strategy_links[found].trade_source=trade_source;
          }
-         strategy_links[found].position_id=position_id;
-         strategy_links[found].strategy_id=strategy_id;
-         strategy_links[found].strategy_comment=entry_comment;
+         else if(strategy_links[found].trade_source!=trade_source ||
+                 strategy_links[found].strategy_id!=strategy_id)
+         {
+            strategy_links[found].strategy_id=0;
+            strategy_links[found].strategy_comment="";
+            strategy_links[found].trade_source="MIXED_OR_UNKNOWN";
+         }
       }
       historyJson+=",\"closed_deals\":[";
       int deals_sent=0;
@@ -1494,12 +1602,14 @@ bool SendLiveSnapshot()
          long closed_position_id=HistoryDealGetInteger(deal_ticket,DEAL_POSITION_ID);
          int linked_strategy_id=0;
          string linked_strategy_comment="";
+         string linked_source="UNKNOWN";
          for(int q=0;q<strategy_link_count;q++)
          {
             if(strategy_links[q].position_id==closed_position_id)
             {
                linked_strategy_id=strategy_links[q].strategy_id;
                linked_strategy_comment=strategy_links[q].strategy_comment;
+               linked_source=strategy_links[q].trade_source;
                break;
             }
          }
@@ -1507,6 +1617,8 @@ bool SendLiveSnapshot()
          historyJson+=",\"position_id\":\""+(string)closed_position_id+"\"";
          historyJson+=",\"strategy_id\":"+IntegerToString(linked_strategy_id);
          historyJson+=",\"strategy_comment\":\""+JsonEscape(linked_strategy_comment)+"\"";
+         historyJson+=",\"trade_source\":\""+linked_source+"\"";
+         historyJson+=",\"order_ticket\":\""+(string)HistoryDealGetInteger(deal_ticket,DEAL_ORDER)+"\"";
          historyJson+=",\"symbol\":\""+JsonEscape(deal_symbol)+"\"";
          historyJson+=",\"type\":"+IntegerToString((int)HistoryDealGetInteger(deal_ticket,DEAL_TYPE));
          historyJson+=",\"deal_type\":"+IntegerToString((int)HistoryDealGetInteger(deal_ticket,DEAL_TYPE));
@@ -1578,6 +1690,10 @@ bool SendLiveSnapshot()
          historyJson+=",\"swap\":"+JNum(HistoryDealGetDouble(t,DEAL_SWAP));
          historyJson+=",\"fee\":"+JNum(HistoryDealGetDouble(t,DEAL_FEE));
          historyJson+=",\"comment\":\""+JsonEscape(tag)+"\"";
+         historyJson+=",\"strategy_id\":"+IntegerToString(StrategyIdFromComment(tag));
+         historyJson+=",\"trade_source\":\""+TradeSourceFromComment(tag)+"\"";
+         historyJson+=",\"magic\":\""+(string)HistoryDealGetInteger(t,DEAL_MAGIC)+"\"";
+         historyJson+=",\"order_ticket\":\""+(string)HistoryDealGetInteger(t,DEAL_ORDER)+"\"";
          historyJson+=",\"time\":"+IntegerToString((long)HistoryDealGetInteger(t,DEAL_TIME))+"}";
          action_sent++;
       }
@@ -1673,7 +1789,10 @@ int OnInit()
    }
    if(InpHeartbeatSeconds<2 || InpCandlesToSend<20 || InpCandlesToSend>120 ||
       InpHistoricalCandlesToSend<20 || InpHistoricalCandlesToSend>10000 || InpHistoryUploadMinutes<5 ||
-      InpTradeLots<=0 || InpMaxCentralActionLots<0 || InpMaxCentralTotalLots<0 ||
+      InpTradeLots<=0 || !MathIsValidNumber(InpMaxCentralActionLots) || !MathIsValidNumber(InpMaxCentralTotalLots) ||
+      InpMaxCentralActionLots<=0 || InpMaxCentralTotalLots<InpMaxCentralActionLots ||
+      !MathIsValidNumber(InpMaxNewOrderRiskPct) || !MathIsValidNumber(InpMaxAggregateRiskPct) ||
+      InpMaxNewOrderRiskPct<=0 || InpMaxNewOrderRiskPct>1 || InpMaxAggregateRiskPct<InpMaxNewOrderRiskPct || InpMaxAggregateRiskPct>5 ||
       InpMaxOpenPositions<0 || InpATRPeriod<2 ||
       InpStopLossATR<=0 || InpTrailStartATR<=0 || InpTrailDistanceATR<=0)
    {
