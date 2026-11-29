@@ -110,6 +110,58 @@ class PilotTest(unittest.TestCase):
             self.assertEqual(evaluate(d,self.item("REAL"),{},now)["threshold"],.68)
             self.assertTrue(evaluate(d,self.item("REAL"),{},now)["approved"])
             self.assertEqual(evaluate(d,item,{},now,legacy=True)["threshold"],THRESHOLD)
+    def test_async_submit_preserves_current_causal_forecasts(self):
+        key=("test","XAUUSD")
+        row={"key":key,"bar":1000,"at":1065.,"raw":{"TiRex-2":.8},
+             "monitor":{"CatBoost":-.9},"horizons":{"TiRex-2":1,"CatBoost":1}}
+        stale={"bar":940,"at":1005.,"status":"READY","direction":"SELL",
+               "forecast_snapshot":{"TiRex-2":-.9},"forecast_horizons":{"TiRex-2":1}}
+        with patch.object(m,"STARTED",True),patch.object(m,"RECENT",{key:1065.}),patch.object(m,"PUBLISHED",{key:stale}):
+            out=m.submit(row)
+        self.assertEqual(out["status"],"PENDING")
+        self.assertEqual(out["bar"],1000)
+        self.assertEqual(out["at"],1065.)
+        self.assertEqual(m.all_forecasts(out),{"TiRex-2":.8,"CatBoost":-.9})
+        self.assertNotIn("direction",out)
+        self.assertEqual(out["forecast_horizons"],row["horizons"])
+    def test_resource_limit_keeps_raw_evidence_and_monitor_separate(self):
+        from master_balanced import evaluate
+        key=("test","XAUUSD")
+        now=1070.
+        row={"key":key,"bar":1000,"at":now,"raw":{"TiRex-2":.8,"Chronos-Bolt Tiny":.8},
+             "monitor":{"CatBoost":-.9,"Extra Trees":-.9},"horizons":{n:1 for n in m.NAMES[:4]}}
+        pub={"status":"RESOURCE_LIMIT","bar":1000,"at":now-1,
+             "forecast_snapshot":m.all_forecasts(row),"forecast_horizons":row["horizons"],
+             "model_profile":m.performance_profile([])}
+        with patch.object(m,"STARTED",True),patch.object(m,"RECENT",{key:now}),patch.object(m,"PUBLISHED",{key:pub}):
+            out=m.submit(row)
+        self.assertEqual(out["status"],"RESOURCE_LIMIT")
+        self.assertEqual(m.all_forecasts(out),m.all_forecasts(row))
+        d={"symbol":"XAUUSD","bar_time":1000,"entry_atr":1.,
+           "entry_reference_price":100.05,"directional_scores":{"BUY":.8,"SELL":.2},
+           "directional_candidates":{"BUY":{"strategy_id":1}},
+           "context":{"buy_quality":80,"buy_trap":False},
+           "master":{"hybrid_meta_demo":out}}
+        with patch.dict(os.environ,{"ALZOOL_HYBRID_DEMO":"1"}):
+            trial=evaluate(d,self.item(),{},now)
+            self.assertEqual(trial["model_direction"],"BUY")
+            self.assertEqual(set(trial["used_models"]),set(row["raw"]))
+            self.assertEqual(set(trial["evaluated_models"]),set(m.all_forecasts(row)))
+            self.assertTrue(trial["meta_fallback"])
+            monitor_only={**out,"raw":{}}
+            trial=evaluate({**d,"master":{"hybrid_meta_demo":monitor_only}},self.item(),{},now)
+            self.assertFalse(trial["approved"])
+            self.assertEqual(trial["reason"],"NO_FRESH_AI_EVIDENCE")
+    def test_matching_ready_prediction_keeps_current_forecasts(self):
+        key=("test","XAUUSD")
+        row={"key":key,"bar":1000,"at":1065.,"raw":{"TiRex-2":.5},"horizons":{"TiRex-2":1}}
+        pub={"status":"READY","bar":1000,"at":1064.,"direction":"BUY",
+             "forecast_snapshot":m.all_forecasts(row),"forecast_horizons":row["horizons"]}
+        with patch.object(m,"STARTED",True),patch.object(m,"RECENT",{key:1065.}),patch.object(m,"PUBLISHED",{key:pub}):
+            out=m.submit(row)
+        self.assertEqual(out["status"],"READY")
+        self.assertEqual(out["direction"],"BUY")
+        self.assertEqual(m.all_forecasts(out),{"TiRex-2":.5})
     def test_resource_guard(self):
         with patch.dict(os.environ,{"ALZOOL_META_RESOURCE_GUARD":"1"}):
             with patch.object(m,"memory_headroom",return_value=200*1024*1024):self.assertFalse(m.training_resources_ready())
