@@ -96,7 +96,12 @@ class PostCloseM1Tests(unittest.TestCase):
     def test_server_and_monitor_both_use_same_post_close_check(self):
         app=(Path(__file__).resolve().parents[1]/"marketplace"/"backend"/
              "app.py").read_text(encoding="utf-8")
-        self.assertGreaterEqual(app.count("post_close_m1_confirmation("),2)
+        self.assertEqual(app.count("confirmation=master_reentry_confirmation("),2)
+        self.assertGreaterEqual(app.count('master_approved=review_report.get("approved") is True'),2)
+        self.assertIn('fresh=bar_fresh',app)
+        self.assertIn('fresh=fresh',app)
+        self.assertIn('owner_master=mode=="MASTER" and terminal_is_owner(client_id)',app)
+        self.assertIn('"master_reentry_close_time":confirmation.get("master_reentry_close_time",0) if ready else 0',app)
         self.assertIn('"post_close_m1_confirmation":confirmation',app)
         self.assertIn('confirmation["approved"]',app)
 
