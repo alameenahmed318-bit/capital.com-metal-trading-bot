@@ -1704,6 +1704,8 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 u=owner(token_of(self))
                 from model_arena_api import ids
+                diagnostic={"status":"NO_CURRENT_M1","reason":"NO_CONNECTED_TERMINAL"}
+                newest=-1.
                 for cid in ids(sb,u["id"],ENGINE_MARKET):
                     item=CONNECTIONS.get(cid) or {}
                     ctx=arena_master.context(cid,item)
@@ -1711,7 +1713,11 @@ class Handler(SimpleHTTPRequestHandler):
                         params=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                         from bandwidth_payload import unchanged_context
                         return self.send_json(200,unchanged_context(ctx,params))
-                return self.send_json(200,{"status":"NO_CURRENT_M1"})
+                    stamp=item.get("received_at")
+                    if stamp and stamp.timestamp()>newest:
+                        newest=stamp.timestamp()
+                        diagnostic=ctx
+                return self.send_json(200,diagnostic)
             except PermissionError as e:return self.send_json(403,{"error":str(e)})
             except Exception:return self.send_json(502,{"error":"arena_context_unavailable"})
         if path in ("/api/ai/arena","/api/ai/arena/history"):

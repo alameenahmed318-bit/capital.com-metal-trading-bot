@@ -330,4 +330,19 @@ def submit(row):
                 if len(RECENT)>64:RECENT.pop(next(iter(RECENT)))
             except queue.Full:pass
         p=dict(PUBLISHED.get(key) or {})
-    return p if p.get("bar")==row["bar"] and 0<=now-num(p.get("at"),-1)<=10 and p.get("forecast_snapshot")==all_forecasts(row) and p.get("forecast_horizons")==dict(row.get("horizons") or {}) else {"status":"PENDING","excluded":[],"samples":p.get("samples",0),"model_profile":p.get("model_profile") or performance_profile([]),"memory_status":p.get("memory_status","LOADING")}
+    # The current causal snapshot is always available without waiting for the
+    # training thread. A completed prediction is reusable only for the exact
+    # current bar, forecasts and horizons.
+    snapshot=all_forecasts(row)
+    horizons=dict(row.get("horizons") or {})
+    same=p.get("bar")==row["bar"] and 0<=now-num(p.get("at"),-1)<=10 and p.get("forecast_snapshot")==snapshot and p.get("forecast_horizons")==horizons
+    if same:
+        result=p
+    else:
+        result={"status":"PENDING","excluded":[],"samples":p.get("samples",0),
+                "training_status":p.get("status","PENDING"),
+                "model_profile":(p.get("model_profile") if p.get("forecast_horizons")==horizons else None) or performance_profile([]),
+                "memory_status":p.get("memory_status","LOADING")}
+    return {**result,"bar":row["bar"],"at":now,"raw":dict(row.get("raw") or {}),
+            "monitor":dict(row.get("monitor") or {}),"forecast_snapshot":snapshot,
+            "forecast_horizons":horizons,"horizons":horizons}

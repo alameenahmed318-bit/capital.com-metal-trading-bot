@@ -16,6 +16,26 @@ class ArenaMasterTest(unittest.TestCase):
         self.assertFalse(r["execution_authorized"])
         self.assertEqual(a.evidence("other",self.item["strategy_decision"])["status"],"NO_FRESH_EVIDENCE")
         self.assertFalse(a.accept("owner",self.item,{**body,"bar_time":self.bar-60})["accepted"])
+    def test_adviser_context_does_not_wait_for_strategy(self):
+        self.item["strategy_decision"]["bar_time"]=self.bar-60
+        self.item["last_m1_closed_open"]=self.bar
+        ctx=a.context("owner",self.item)
+        self.assertEqual(ctx["status"],"READY")
+        self.assertEqual(ctx["bar_time"],self.bar)
+        self.assertTrue(a.accept("owner",self.item,{"symbol":"XAUUSD","bar_time":self.bar,"models":{"TiRex-2":.4}})["accepted"])
+        self.assertEqual(a.evidence("owner",self.item["strategy_decision"])["status"],"NO_FRESH_EVIDENCE")
+        self.item["strategy_decision"]["bar_time"]=self.bar
+        self.assertEqual(a.evidence("owner",self.item["strategy_decision"])["models"],{"TiRex-2":.4})
+    def test_m1_context_never_reuses_old_or_forming_candles(self):
+        self.item["last_m1_closed_open"]=self.bar-60
+        self.assertEqual(a.context("owner",self.item)["reason"],"BAR_TIMESTAMP_MISMATCH")
+        self.item["last_m1_closed_open"]=self.bar
+        with patch("arena_master.time.time",return_value=self.bar+120):
+            self.item["received_at"]=datetime.fromtimestamp(self.bar+120,timezone.utc)
+            self.assertEqual(a.context("owner",self.item)["reason"],"WAITING_FOR_CLOSED_M1")
+        with patch("arena_master.time.time",return_value=self.bar+59):
+            self.item["received_at"]=datetime.fromtimestamp(self.bar+59,timezone.utc)
+            self.assertEqual(a.context("owner",self.item)["reason"],"WAITING_FOR_CLOSED_M1")
     def test_no_fresh_data(self):
         self.item["closed_candles"].pop()
         self.assertEqual(a.context("owner",self.item)["status"],"NO_HISTORY")
