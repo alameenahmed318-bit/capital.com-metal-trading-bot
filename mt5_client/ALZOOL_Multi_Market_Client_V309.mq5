@@ -223,6 +223,9 @@ string JsonEscape(string s)
    StringReplace(s,"\r"," ");
    StringReplace(s,"\n"," ");
    StringReplace(s,"\t"," ");
+   // JSON also forbids all remaining unescaped ASCII control characters.
+   for(int i=0;i<StringLen(s);i++)
+      if(StringGetCharacter(s,i)<32) StringSetCharacter(s,i,32);
    return s;
 }
 string JNum(double value,int digits=2)
@@ -1516,8 +1519,15 @@ string CollectTradeEvents()
       string json=FileReadString(h);
       FileClose(h);
       if(StringLen(json)<5 || StringLen(json)>4096 || StringSubstr(json,0,1)!="{") continue;
+      // Isolate disk fragments from the enclosing telemetry JSON. A damaged
+      // event can be rejected individually by the server without losing ticks.
+      if(StringSubstr(json,StringLen(json)-1,1)!="}")
+      {
+         Print("AL-ZOOL EVENT OUTBOX INCOMPLETE; retained ",file);
+         continue;
+      }
       if(count>0) body+=",";
-      body+=json;count++;
+      body+="\""+JsonEscape(json)+"\"";count++;
    } while(FileFindNext(handle,file));
    FileFindClose(handle);
    return body+"]";
@@ -1909,6 +1919,12 @@ bool SendLiveSnapshot()
       return false;
    }
    string response=CharArrayToString(result,0,-1,CP_UTF8);
+   if(!JsonBool(response,"accepted"))
+   {
+      g_closedDealsDirty=true;
+      Print("AL-ZOOL telemetry unconfirmed");
+      return false;
+   }
    AckTradeEvents(response);
    g_status="متصل — تم إرسال بيانات الحساب والصفقات والشموع";
    // Distinguish server CPU time from end-to-end network time.
