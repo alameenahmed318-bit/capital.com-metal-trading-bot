@@ -5,6 +5,7 @@ on:
     paths:
       - 'review/alzool/**'
       - 'research/parallel_shadow_worker.py'
+      - 'research/multiscale_adviser_lab.py'
       - '.github/workflows/alzool-six-fix-validation.yml'
 permissions:
   contents: read
@@ -67,3 +68,9 @@ jobs:
         with:
           name: offline-model-report
           path: review/alzool/offline_model_report.json
+      - name: Compare multiscale adviser candidates on development fixtures
+        run: python research/multiscale_adviser_lab.py --output review/alzool/multiscale_report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multiscale-adviser-report
+          path: review/alzool/multiscale_report.json
