@@ -648,6 +648,32 @@ bool ApplyMasterLossExit(const string response)
    return true;
 }
 
+void ApplyMasterProtection(const string response,const long decisionBar)
+{
+   if(!InpOwnerMode || !InpEnableCentralPositionManagement || !InpEnableCentralTrading ||
+      !g_marketSettingsReady || !g_serverTradingEnabled || !IsSafeMarketAccount()) return;
+   long now=(long)TimeGMT(),expires=(long)StringToInteger(JsonField(response,"master_protection_expires"));
+   if(expires<=now || expires-now>8 || decisionBar!=(long)iTime(_Symbol,PERIOD_M1,1)) return;
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol,tick)) return;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong ticket=PositionGetTicket(i);
+      if(ticket==0 || !PositionSelectByTicket(ticket) || PositionGetString(POSITION_SYMBOL)!=_Symbol ||
+         (ulong)PositionGetInteger(POSITION_MAGIC)!=InpTradeMagic) continue;
+      bool buy=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY);
+      double proposed=JsonDouble(response,buy?"master_buy_protection":"master_sell_protection",0);
+      double sl=MasterProtectiveStop(buy?"BUY":"SELL",tick,proposed);
+      double old=PositionGetDouble(POSITION_SL),entry=PositionGetDouble(POSITION_PRICE_OPEN);
+      if(sl<=0 || old<=0) continue; // Never silently change a legacy unprotected position.
+      // Only ratchet after a confirmed favorable price structure: no widening,
+      // no extra loss on an already losing trade, no fixed ATR trailing.
+      if(buy ? (sl<=old+_Point || sl<=entry) : (sl>=old-_Point || sl>=entry)) continue;
+      double tp=PositionGetDouble(POSITION_TP);
+      if(g_trade.PositionModify(ticket,sl,tp) && g_trade.ResultRetcode()==TRADE_RETCODE_DONE)
+         Print("AL-ZOOL MASTER PROTECTION | ticket=",ticket," stop=",DoubleToString(sl,_Digits));
+   }
+}
 bool PollCentralDecision()
 {
    if(!ConnectionReady()) return false;
@@ -722,6 +748,7 @@ bool PollCentralDecision()
    g_masterReentryCloseTime=ready?(long)StringToInteger(JsonField(response,"master_reentry_close_time")):0;
    g_masterReentryBar=ready?parsed_bar:0;
    if(ApplyMasterLossExit(response)) return true;
+   ApplyMasterProtection(response,parsed_bar);
    if(GetTickCount64()<g_masterLossPauseUntil) return true;
    double masterStop=JsonDouble(response,"master_stop_price",0.0);
    long stopExpires=(long)StringToInteger(JsonField(response,"master_stop_expires"));
