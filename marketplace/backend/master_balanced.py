@@ -172,7 +172,7 @@ def evaluate(d,item,settings,now,*,legacy=False):
             evaluated_models=list(evaluated),model_sample_counts=master_profile["counts"],
             meta_training_status=pilot.get("training_status",pilot.get("status")),
             meta_fallback=pilot.get("status")!="READY",
-            weights_kind="MASTER_PERFORMANCE_PRIOR",confidence_kind="BOUNDED_EVIDENCE_NOT_PROBABILITY",
+            weights_kind="MASTER_QUOTE_AFTER_SPREAD_OR_PRIOR",weight_basis=master_profile.get("weight_basis",{}),model_mean_after_spread_atr=master_profile.get("mean_after_spread_atr",{}),confidence_kind="BOUNDED_EVIDENCE_NOT_PROBABILITY",
             memory_status=pilot.get("memory_status","LOADING"),forecast_horizons=pilot.get("horizons",{}),
             catboost_weight=pilot.get("catboost_weight"),xgboost_weight=pilot.get("xgboost_weight"),
             weight_statuses=master_profile["statuses"],
