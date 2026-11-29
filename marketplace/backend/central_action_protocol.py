@@ -48,6 +48,8 @@ def _fingerprint(snapshot):
 
 def _allowed(client_id,snapshot,decision,gate,council,risk,settings,now,council_advisory=False):
     def blocked(reason):return {"execution_ready":False,"reason_ar":reason,"mode":"WAIT"}
+    if snapshot.get("risk_guard_required") is True and (snapshot.get("account") or {}).get("trade_mode")!="DEMO":
+        return blocked("نسخة المراجعة للتجربة فقط")
     pm=(settings or {}).get("position_management") or {}
     if not pm.get("central_actions_enabled") is True:
         return blocked("تفعيل إجراءات الإدارة المركزية مغلق من إعدادات المالك")
