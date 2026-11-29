@@ -31,7 +31,7 @@ def prepare(cid,symbol,events):
         ticket=e.get("order_ticket") if kind=="ORDER_SENT" else e.get("deal_ticket")
         if not isinstance(ticket,str) or not _TICKET.fullmatch(ticket) or ident!=("O" if kind=="ORDER_SENT" else "D")+ticket:continue
         stamp=e.get("broker_time")
-        if isinstance(stamp,bool) or not isinstance(stamp,(int,float)) or not math.isfinite(stamp) or not 0<stamp<1e12:continue
+        if isinstance(stamp,bool) or not isinstance(stamp,(int,float)) or not 0<stamp<1e12 or not math.isfinite(stamp):continue
         payload={"symbol":symbol,"broker_time":int(stamp),"terminal_event_id":ident,
                  "source":e.get("source") if isinstance(e.get("source"),str) and e.get("source") in SOURCES else "UNKNOWN",
                  "provenance":"TERMINAL_BROKER_REQUEST_RECEIPT" if kind=="ORDER_SENT" else "TERMINAL_BROKER_DEAL"}
@@ -40,7 +40,7 @@ def prepare(cid,symbol,events):
             if isinstance(value,str) and re.fullmatch(r"[0-9]{1,20}",value):payload[field]=value
         for field in ("strategy_id","entry","retcode","volume","price"):
             value=e.get(field)
-            if isinstance(value,(float,int)) and not isinstance(value,bool) and math.isfinite(value):payload[field]=value
+            if isinstance(value,(float,int)) and not isinstance(value,bool) and -1e15<value<1e15 and math.isfinite(value):payload[field]=value
         if isinstance(e.get("comment"),str):payload["comment"]=e["comment"][:128]
         key="trade-v1:"+hashlib.sha256((str(cid)+"\x00"+symbol+"\x00"+ident).encode()).hexdigest()
         out[key]=(ident,{"event_id":key,"client_id":cid,"event_type":kind,"payload":payload})
