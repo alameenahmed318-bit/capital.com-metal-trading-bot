@@ -15,6 +15,7 @@ import time
 from datetime import datetime,timezone
 from position_action_engine import plan_account_actions
 from recovery_basket_memory import claim_members
+from terminal_risk_policy import check as terminal_risk_check
 
 _LOCK=threading.RLock()
 _PENDING={}
@@ -71,6 +72,8 @@ def _allowed(client_id,snapshot,decision,gate,council,risk,settings,now,council_
     if not proposals:return blocked(planned.get("reason_ar","لا توجد إجراءات صالحة"))
     if len(proposals)>1:return blocked("قرارات إدارة متضاربة")
     action=proposals[0]
+    if snapshot.get("risk_guard_required") is True and not terminal_risk_check(snapshot,action.get("lot_cap")):
+        return blocked("تحديث الإكسبرت أو سقف حجم الصفقة يمنع إجراء الإدارة")
     side=action.get("side")
     if side not in ("BUY","SELL"):
         return blocked("اتجاه الإجراء غير صالح")
