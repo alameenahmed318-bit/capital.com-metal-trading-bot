@@ -7,7 +7,7 @@
 #include <Trade/Trade.mqh>
 
 CTrade g_trade;
-#property version "3.09"
+#property version "3.10"
 #property description "AL-ZOOL isolated BTC/GOLD market client (pilot)"
 
 input group "بيانات الاتصال بالخادم"
@@ -776,7 +776,7 @@ bool NewOrderRiskAllowed(const string side,const double lots,const MqlTick &tick
       double risk=0.0;
       ENUM_ORDER_TYPE existing=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY?ORDER_TYPE_BUY:ORDER_TYPE_SELL);
       if(!StopRiskCash(PositionGetString(POSITION_SYMBOL),existing,PositionGetDouble(POSITION_VOLUME),
-                       PositionGetDouble(POSITION_PRICE_OPEN),PositionGetDouble(POSITION_SL),risk))
+                       PositionGetDouble(POSITION_PRICE_CURRENT),PositionGetDouble(POSITION_SL),risk))
       { Print("AL-ZOOL RISK BLOCK: existing position has unknown stop risk"); return false; }
       aggregate+=risk;
    }
@@ -1589,6 +1589,8 @@ bool SendLiveSnapshot()
    body+=",\"timeframe\":\""+EnumToString((ENUM_TIMEFRAMES)_Period)+"\"";
    body+=",\"mtf_bias\":{\"M5\":\""+MtfDirection(PERIOD_M5,g_m5Fast,g_m5Slow)+"\",\"M15\":\""+MtfDirection(PERIOD_M15,g_m15Fast,g_m15Slow)+"\",\"H1\":\""+MtfDirection(PERIOD_H1,g_h1Fast,g_h1Slow)+"\"}";
    body+=",\"smart_profit_capable\":true,\"smart_profit_runner_version\":307,\"master_direct_demo_capable\":true";
+   body+=",\"terminal_risk_policy\":{\"version\":310,\"per_order_lots\":"+JNum(InpMaxCentralActionLots,8)+
+      ",\"total_lots\":"+JNum(InpMaxCentralTotalLots,8)+",\"entry_lot\":"+JNum(InpTradeLots,8)+"}";
    body+=",\"master_fast_reentry_capable\":true";
    body+=",\"smart_profit_mode_active\":"+(g_marketSettingsReady && g_smartProfitMode?"true":"false");
    body+=",\"terminal_build\":"+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD));
