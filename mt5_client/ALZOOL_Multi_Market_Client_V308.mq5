@@ -60,6 +60,8 @@ string g_groupCloseKey="";
 double g_singleProfitTarget=1.0,g_groupProfitTarget=5.0;
 bool g_smartProfitMode=false;
 ulong g_masterLossPauseUntil=0;
+long g_masterReentryCloseTime=0;
+long g_masterReentryBar=0;
 string g_smartBasketKey[2];
 double g_smartPeak[2],g_smartCosts[2],g_smartArmCash[2];
 ulong g_smartBasketSince[2],g_smartWeakSince[2];
@@ -138,6 +140,7 @@ bool FreshM1ConfirmedAfterClose(const long decisionBar)
       g_lastClosedDealTime=(datetime)MathMax((long)g_lastClosedDealTime,
                                    (long)GlobalVariableGet(g_lastClosedDealKey));
    if(g_lastClosedDealTime<=0)return true;
+   if(g_masterReentryCloseTime==(long)g_lastClosedDealTime && g_masterReentryBar==decisionBar) return true;
    datetime firstFull=(datetime)((((long)g_lastClosedDealTime+59)/60)*60);
    datetime eligibleAt=firstFull+60;
    datetime lastM1=iTime(_Symbol,PERIOD_M1,1);
@@ -695,6 +698,8 @@ bool PollCentralDecision()
    g_aiBarTime=parsed_bar;
    g_aiStrategyId=parsed_strategy;
    g_aiCombinationId=parsed_combination;
+   g_masterReentryCloseTime=ready?(long)StringToInteger(JsonField(response,"master_reentry_close_time")):0;
+   g_masterReentryBar=ready?parsed_bar:0;
    if(ApplyMasterLossExit(response)) return true;
    if(GetTickCount64()<g_masterLossPauseUntil) return true;
    if(ready && InpEnableCentralTrading && g_serverTradingEnabled && IsSupportedMarketSymbol(_Symbol) && IsSafeMarketAccount()) ExecuteCentralEntry(signal,parsed_bar,parsed_confidence,parsed_strategy,parsed_combination,entry_reference_price,entry_atr,reason);
@@ -1360,6 +1365,7 @@ bool SendLiveSnapshot()
    body+=",\"timeframe\":\""+EnumToString((ENUM_TIMEFRAMES)_Period)+"\"";
    body+=",\"mtf_bias\":{\"M5\":\""+MtfDirection(PERIOD_M5,g_m5Fast,g_m5Slow)+"\",\"M15\":\""+MtfDirection(PERIOD_M15,g_m15Fast,g_m15Slow)+"\",\"H1\":\""+MtfDirection(PERIOD_H1,g_h1Fast,g_h1Slow)+"\"}";
    body+=",\"smart_profit_capable\":true,\"smart_profit_runner_version\":307,\"master_direct_demo_capable\":true";
+   body+=",\"master_fast_reentry_capable\":true";
    body+=",\"smart_profit_mode_active\":"+(g_marketSettingsReady && g_smartProfitMode?"true":"false");
    body+=",\"terminal_build\":"+IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD));
    body+=",\"last_closed_deal_time\":"+IntegerToString((long)g_lastClosedDealTime);
@@ -1734,18 +1740,20 @@ void OnTimer()
    if(g_lastSettingsPollMs==0 || now-g_lastSettingsPollMs>=1000)
    {
       PollTradeSettings();
-      g_lastSettingsPollMs=now;
+      g_lastSettingsPollMs=GetTickCount64();
    }
-   if(g_lastDecisionPollMs==0 || now-g_lastDecisionPollMs>=2000)
+   now=GetTickCount64();
+   if(g_lastDecisionPollMs==0 || now-g_lastDecisionPollMs>=1000)
    {
       PollCentralDecision();
       g_lastDecisionPollMs=GetTickCount64();
    }
+   now=GetTickCount64();
    if(InpEnableCentralPositionManagement &&
       (g_lastActionPollMs==0 || now-g_lastActionPollMs>=3000))
    {
       PollCentralActions();
-      g_lastActionPollMs=now;
+      g_lastActionPollMs=GetTickCount64();
    }
    if(g_lastHistoryAttempt==0 || TimeCurrent()-g_lastHistoryAttempt>=InpHistoryUploadMinutes*60)
    {
