@@ -18,7 +18,7 @@ import master_v2
 import master_v3
 import arena_master
 from learning_memory import memory_snapshot, combine_deals
-from post_close_confirmation import post_close_m1_confirmation,last_exit_from_deals
+from post_close_confirmation import post_close_m1_confirmation,last_exit_from_deals,master_reentry_confirmation
 from live_weight_overlay import apply_live_learning, conservative_outcome_weight
 from learning_observability import decision_audit_event, live_learning_health
 from position_action_engine import plan_account_actions
@@ -40,6 +40,7 @@ from client_access import (PUBLIC_UI_ASSETS, PROTECTED_OWNER_ASSETS, OWNER_READ_
                            basic_settings)
 from groq_advisor import verify_credentials as verify_groq_credentials
 from smart_profit_advice import master_bias, profit_settings_for_terminal
+import master_loss_exit
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPABASE_URL=os.getenv("SUPABASE_URL","").rstrip("/")
@@ -1221,9 +1222,9 @@ class Handler(SimpleHTTPRequestHandler):
             bar_time=int(finite_number(decision.get("bar_time",0)))
             bar_fresh=closed_bar_execution_fresh(bar_time,datetime.now(timezone.utc),
                                                    item.get("timeframe","M1"))
-            confirmation=post_close_m1_confirmation(
-                item.get("last_closed_deal_time"),item.get("last_m1_closed_open"),
-                decision.get("bar_time"),datetime.now(timezone.utc))
+            confirmation=master_reentry_confirmation(item,decision,datetime.now(timezone.utc),
+                master_approved=review_report.get("approved") is True,fresh=bar_fresh,
+                owner_master=mode=="MASTER" and terminal_is_owner(client_id))
             ready=bool(bar_fresh and gate.get("approved") and
                        (advisory_mode or ai_council["approved"]) and
                        risk_report["approved"] and direction_limit["approved"] and
@@ -1255,6 +1256,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "bar_time":bar_time,"entry_reference_price":finite_number(decision.get("entry_reference_price",0.0)),
                 "entry_atr":finite_number(decision.get("entry_atr",0.0)),"execution_ready":ready,"trading_enabled":trading_enabled,
                 **master_bias(decision,bar_fresh),"minimum_confidence":None,"entry_review":review_report,
+                **master_loss_exit.propose(decision,item,review_report,mode,bar_fresh,terminal_is_owner(client_id),datetime.now(timezone.utc).timestamp()),
                 "entry_council_mode":mode,"master":decision.get("master",{}),
                 # Retain the old wire key for compatibility, but this route is no longer demo-only.
                 "master_direct_demo":False,
@@ -1266,6 +1268,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "multi_model_council":ai_council,"hybrid":decision.get("hybrid",{}),"risk_guardian":risk_report,
                 "direction_limit":direction_limit,
                 "post_close_m1_confirmation":confirmation,
+                "master_reentry_close_time":confirmation.get("master_reentry_close_time",0) if ready else 0,
                 "local_ai_required":LOCAL_AI_REQUIRED,
                 "local_ai_vote":({k:item["local_ai_advice"].get(k) for k in ("direction","confidence","reason_ar","model","bar_time")} if isinstance(item.get("local_ai_advice"),dict) else None),
                 "message":gate.get("reason_ar","بانتظار قرار المجلس والحماية")}
@@ -1780,9 +1783,8 @@ class Handler(SimpleHTTPRequestHandler):
                 direction=entry_direction_capacity(item.get("positions") or [],item.get("symbol",""),
                     signal,settings)
                 fresh=closed_bar_execution_fresh(decision.get("bar_time"),now,item.get("timeframe","M1"))
-                confirmation=post_close_m1_confirmation(
-                    item.get("last_closed_deal_time"),item.get("last_m1_closed_open"),
-                    decision.get("bar_time"),now)
+                confirmation=master_reentry_confirmation(item,decision,now,
+                    master_approved=review_report.get("approved") is True,fresh=fresh,owner_master=mode=="MASTER")
                 ready=bool(fresh and gate.get("approved") and (advisory or council.get("approved"))
                     and risk.get("approved") and direction.get("approved") and
                     confirmation["approved"])
@@ -2774,6 +2776,7 @@ class Handler(SimpleHTTPRequestHandler):
                         if isinstance(data.get("mt5_central_trading_enabled"),bool) else None),
                     "positions":positions,
                     "master_direct_demo_capable":data.get("master_direct_demo_capable") is True,
+                    "master_fast_reentry_capable":data.get("master_fast_reentry_capable") is True,
                     # Server-verified owner identity, never a client-provided flag.
                     "owner_master_compatible":terminal_is_owner(client_id),
                     "smart_profit_capable":data.get("smart_profit_capable") is True,

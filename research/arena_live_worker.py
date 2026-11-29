@@ -172,6 +172,8 @@ def live(email,password):
     state={"token":token};lock=threading.Lock()
     jobs={};cache={};seen={};seen_symbols={};next_fit={};retry_poll={}
     markets=tuple(sorted(arena.MARKETS,key=lambda m:0 if m=="XAUUSD" else 1))
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    context_pool=ThreadPoolExecutor(max_workers=max(1,len(markets)),thread_name_prefix="arena-context")
     # One bounded slow lane with latest-only slots (one per market). Never
     # waits on the MT5/server path, and cannot delay the fast prediction lane.
     def heavy():
@@ -180,7 +182,7 @@ def live(email,password):
             with lock:pending=list(jobs.items());auth=state["token"]
             pairs=[(market,name,job) for market,job in pending for name in PRETRAINED
                    if done.get((market,name))!=job["bar_time"] and fresh(job["bar_time"]) and time.monotonic()>=retry.get((market,name),0)]
-            if not pairs:time.sleep(1);continue
+            if not pairs:time.sleep(.25);continue
             market,name,job=pairs[turn%len(pairs)];turn+=1
             bar=job["bar_time"]
             try:
@@ -236,10 +238,12 @@ def live(email,password):
             except Exception as exc:
                 print("AUTH_REFRESH_ERROR",type(exc).__name__,flush=True)
                 time.sleep(10);continue
-        for market in markets:
+        polls={context_pool.submit(arena.live_context,market,token,seen.get(market),seen_symbols.get(market),timeout=6):market
+               for market in markets if time.monotonic()>=retry_poll.get(market,0)}
+        for future in as_completed(polls):
+            market=polls[future]
             try:
-                if time.monotonic()<retry_poll.get(market,0):continue
-                ctx=arena.live_context(market,token,seen.get(market),seen_symbols.get(market),timeout=6)
+                ctx=future.result()
                 if ctx.get("status")!="READY":continue
                 cid=ctx["client"];bar=ctx["bar_time"]
                 if not fresh(bar):continue
