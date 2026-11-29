@@ -162,6 +162,19 @@ class PilotTest(unittest.TestCase):
             trial=evaluate({**d,"master":{"hybrid_meta_demo":monitor_only}},self.item(),{},now)
             self.assertFalse(trial["approved"])
             self.assertEqual(trial["reason"],"NO_FRESH_AI_EVIDENCE")
+    def test_resource_limited_monitor_can_earn_participation(self):
+        rows=[{"at":i*120,"end":i*120+60,"horizons":{"CatBoost":1,"GRU":1},
+               "monitor":{"CatBoost":.6,"GRU":-.7},"y":[.8,-.8]} for i in range(60)]
+        p=m.performance_profile(rows)
+        self.assertTrue(p["fallback_qualified"]["CatBoost"])
+        self.assertFalse(p["fallback_qualified"]["GRU"])
+        row={"raw":{"TiRex-2":.4},"monitor":{"CatBoost":.6,"GRU":-.7},
+             "horizons":{"CatBoost":1,"GRU":1,"TiRex-2":1}}
+        self.assertEqual(m.fallback_forecasts(row,p),{"TiRex-2":.4,"CatBoost":.6})
+        self.assertEqual(m.fallback_forecasts(row,m.performance_profile(rows[:59])),row["raw"])
+        row["horizons"]["CatBoost"]=3
+        self.assertEqual(m.fallback_forecasts(row,p),row["raw"])
+        self.assertFalse(m.performance_profile(rows[:30]+[{**r,"y":[-.8,.8]} for r in rows[30:]])["fallback_qualified"]["CatBoost"])
     def test_matching_ready_prediction_keeps_current_forecasts(self):
         key=("test","XAUUSD")
         row={"key":key,"bar":1000,"at":1065.,"raw":{"TiRex-2":.5},"horizons":{"TiRex-2":1}}
