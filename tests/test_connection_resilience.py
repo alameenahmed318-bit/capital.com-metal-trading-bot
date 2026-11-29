@@ -63,6 +63,30 @@ class ResilienceTests(unittest.TestCase):
         with self.assertRaises(Busy):auth.call(lambda _:None)
         self.assertEqual(live.call(lambda _:42),42)
         t[0]=104;self.assertEqual(auth.call(lambda _:True),True)
+    def test_history_write_isolated_from_saturated_research(self):
+        from connection_resilience import RESEARCH,ARCHIVE_WRITE,LIVE,database_call
+        path="/rest/v1/alzool_engine_market_candles?on_conflict=client_id,symbol,timeframe,candle_time"
+        self.assertTrue(RESEARCH.slots.acquire(blocking=False))
+        self.assertTrue(RESEARCH.slots.acquire(blocking=False))
+        try:
+            with self.assertRaises(Busy):database_call(lambda _:None,path,"GET",admin=True)
+            self.assertEqual(database_call(lambda timeout:timeout,path,"POST",admin=True),2.)
+            self.assertEqual(database_call(lambda _:42,"/rest/v1/alzool_engine_clients","GET",admin=True),42)
+        finally:
+            RESEARCH.slots.release();RESEARCH.slots.release()
+        self.assertTrue(ARCHIVE_WRITE.slots.acquire(blocking=False))
+        try:
+            with self.assertRaises(Busy):database_call(lambda _:None,path,"POST",admin=True)
+            self.assertEqual(database_call(lambda _:7,path,"GET",admin=True),7)
+            self.assertEqual(database_call(lambda _:8,"/rest/v1/alzool_engine_clients","GET",admin=True),8)
+        finally:ARCHIVE_WRITE.slots.release()
+    def test_history_route_does_not_acknowledge_busy_as_success(self):
+        s=(Path(__file__).resolve().parents[1]/"marketplace/backend/app.py").read_text()
+        section=s.split('if path.startswith("/v1/terminal-history/batch/"):',1)[1].split('if path=="/api/client/basic-settings":',1)[0]
+        self.assertIn('return self.send_json(503,{"accepted":False,"retryable":True,',section)
+        self.assertIn('"candles_saved":saved',section)
+        self.assertLess(section.index('except (Busy,TimeoutError'),section.index('saved+=len(batch)'))
+        self.assertIn('resolution=merge-duplicates',section)
     def test_worker_transport_is_bounded(self):
         s=(Path(__file__).resolve().parents[1]/"marketplace/backend/app.py").read_text()
         self.assertIn("return database_call(send,path,method,bearer=bearer,admin=admin)",s)
