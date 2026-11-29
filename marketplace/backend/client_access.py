@@ -50,7 +50,7 @@ def minimal_terminal_decision(full):
 def compact_owner_terminal_decision(full):
     # Explicit opt-in only; V305 parses these scalar facts. Keep the actual
     # reason and native demo guard, plus existing smart-profit bias fields.
-    keys=("symbol","signal","confidence","reason_ar","decision_reason_ar","strategy_id","strategy_name","combination_id","bar_time","entry_reference_price","entry_atr","execution_ready","trading_enabled","authorization_id","authorization_expires_at","master_direct_demo","master_unified_active","smart_profit_bias_valid","smart_profit_bias","message","entry_council_mode","master_loss_exit_side","master_loss_exit_keys","master_loss_exit_expires","master_loss_exit_reason","master_loss_exit_count")
+    keys=("symbol","signal","confidence","reason_ar","decision_reason_ar","strategy_id","strategy_name","combination_id","bar_time","entry_reference_price","entry_atr","execution_ready","trading_enabled","authorization_id","authorization_expires_at","master_direct_demo","master_unified_active","smart_profit_bias_valid","smart_profit_bias","message","entry_council_mode","master_loss_exit_side","master_loss_exit_keys","master_loss_exit_expires","master_loss_exit_reason","master_loss_exit_count","master_reentry_close_time")
     return {k:full[k] for k in keys if k in full}
 
 
