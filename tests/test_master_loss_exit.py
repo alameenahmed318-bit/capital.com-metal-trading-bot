@@ -100,4 +100,43 @@ class MasterLossExitTest(unittest.TestCase):
     def test_other_side_untouched(self):
         self.s["positions"].append({"symbol":"BTCUSDm","type":1,"ticket":"103","volume":.01,"profit":10,"swap":0,"time":800})
         self.assertEqual(self.run_policy()["master_loss_exit_keys"],"101:0.01;102:0.02;")
+class MasterProtectionTest(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime,timezone
+        self.now=1265
+        self.decision={"symbol":"BTCUSDm","bar_time":1205}
+        self.snapshot={"symbol":"BTCUSDm","timeframe":"M1",
+            "received_at":datetime.fromtimestamp(1264,timezone.utc),
+            "tick":{"bid":100.0,"ask":100.1,"point_size":.01},
+            "closed_candles":[{"time":1205-60*i,"open":100,"high":101,"low":99,"close":100} for i in range(21)]}
+        # Keep fixture timestamps positive, with exact contiguous M1 spacing.
+    def plan(self,side):
+        from master_stop_plan import plan
+        return plan(self.snapshot,self.decision,side,self.now)
+    def test_protection_tracks_structure_not_atr_setting(self):
+        buy=self.plan("BUY");sell=self.plan("SELL")
+        self.assertEqual(buy["master_stop_price"],98)
+        self.assertEqual(sell["master_stop_price"],102)
+        self.snapshot["closed_candles"][2]["low"]=96
+        self.assertLess(self.plan("BUY")["master_stop_price"],buy["master_stop_price"])
+        self.assertEqual(self.plan("SELL")["master_stop_price"],sell["master_stop_price"])
+        self.assertEqual(buy["master_stop_expires"],1273)
+    def test_no_protection_for_missing_stale_wrong_market_data(self):
+        self.snapshot["symbol"]="XAUUSD"
+        self.assertEqual(self.plan("BUY")["master_stop_price"],0)
+        self.snapshot["symbol"]="BTCUSDm"
+        self.snapshot["closed_candles"][2]["time"]+=60
+        self.assertEqual(self.plan("SELL")["master_stop_price"],0)
+        self.snapshot["closed_candles"][2]["time"]-=60
+        self.now+=30
+        self.assertEqual(self.plan("BUY")["master_stop_price"],0)
+    def test_ea_owner_protection_has_no_fixed_fallback(self):
+        source=(Path(__file__).resolve().parents[1]/"mt5_client/ALZOOL_Multi_Market_Client_V309.mq5").read_text()
+        self.assertIn("sl=(InpOwnerMode?MasterProtectiveStop(direction,tick,masterStop):ProtectiveStop(direction,tick,slDist))",source)
+        self.assertIn("if(InpOwnerMode) sl=MasterProtectiveStop(side,tick,masterStop)",source)
+        self.assertIn("if(!NewOrderRiskAllowed(direction,lots,tick,sl)) return;",source)
+        self.assertIn("sl<=old+_Point || sl<=entry",source)
+        self.assertIn("sl>=old-_Point || sl>=entry",source)
+        self.assertIn("if(InpOwnerMode) return; // Only the master",source)
+
 if __name__=="__main__":unittest.main()
