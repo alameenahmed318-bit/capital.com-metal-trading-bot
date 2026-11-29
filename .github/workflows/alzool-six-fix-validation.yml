@@ -60,8 +60,8 @@ jobs:
       - name: CPU research dependencies
         run: |
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
-          python -m pip install numpy==1.26.4 scikit-learn==1.6.1
-      - name: Test TCN and Patch Transformer on archived M1 fixtures
+          python -m pip install numpy==1.26.4 scikit-learn==1.6.1 catboost==1.2.8
+      - name: Retest TCN, GRU, Patch Transformer, CatBoost and Extra Trees on archived M1 fixtures
         run: python review/alzool/tests/model_holdout.py
       - uses: actions/upload-artifact@v4
         with:
