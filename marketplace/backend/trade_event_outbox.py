@@ -2,7 +2,7 @@
 Ack only after a durable idempotent database write; terminal retains unacked
 files across restarts. Bounded RAM queue; retry on next heartbeat.
 """
-import hashlib, math, re, threading, queue
+import hashlib, math, re, threading, queue, json
 from collections import OrderedDict
 
 _ID=re.compile(r"[OD][1-9][0-9]{0,19}\Z")
@@ -19,15 +19,21 @@ def prepare(cid,symbol,events):
     if not isinstance(events,list) or len(events)>32:return []
     out={}
     for e in events:
+        # New terminals send an escaped JSON string, old ones send objects.
+        # A corrupt disk receipt must not reject the live account snapshot.
+        if isinstance(e,str):
+            if len(e)>4096:continue
+            try:e=json.loads(e)
+            except (ValueError,RecursionError):continue
         if not isinstance(e,dict):continue
         ident=e.get("id");kind=e.get("event_type")
-        if not isinstance(ident,str) or not _ID.fullmatch(ident) or kind not in TYPES or e.get("symbol")!=symbol:continue
+        if not isinstance(ident,str) or not _ID.fullmatch(ident) or not isinstance(kind,str) or kind not in TYPES or e.get("symbol")!=symbol:continue
         ticket=e.get("order_ticket") if kind=="ORDER_SENT" else e.get("deal_ticket")
         if not isinstance(ticket,str) or not _TICKET.fullmatch(ticket) or ident!=("O" if kind=="ORDER_SENT" else "D")+ticket:continue
         stamp=e.get("broker_time")
         if isinstance(stamp,bool) or not isinstance(stamp,(int,float)) or not math.isfinite(stamp) or not 0<stamp<1e12:continue
         payload={"symbol":symbol,"broker_time":int(stamp),"terminal_event_id":ident,
-                 "source":e.get("source") if e.get("source") in SOURCES else "UNKNOWN",
+                 "source":e.get("source") if isinstance(e.get("source"),str) and e.get("source") in SOURCES else "UNKNOWN",
                  "provenance":"TERMINAL_BROKER_REQUEST_RECEIPT" if kind=="ORDER_SENT" else "TERMINAL_BROKER_DEAL"}
         for field in ("order_ticket","deal_ticket","position_id","magic"):
             value=e.get(field)
