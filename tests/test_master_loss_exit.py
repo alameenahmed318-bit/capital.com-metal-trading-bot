@@ -29,10 +29,11 @@ class MasterLossExitTest(unittest.TestCase):
     def test_stale_unapproved_nonowner(self):
         for changes in ({"fresh":False},{"review":{"approved":False}},{"owner":False},{"mode":"HYBRID"}):
             self.assertEqual(self.run_policy(**changes)["master_loss_exit_side"],"WAIT")
-    def test_live_recovery_pending_orders(self):
-        self.s["account"]["trade_mode"]="REAL"
-        self.assertEqual(self.run_policy()["master_loss_exit_side"],"WAIT")
-        self.s["account"]["trade_mode"]="DEMO"
+    def test_real_and_demo(self):
+        for mode in ("REAL","DEMO","CONTEST"):
+            self.s["account"]["trade_mode"]=mode
+            self.assertEqual(self.run_policy()["master_loss_exit_side"],"BUY")
+    def test_recovery_pending_orders(self):
         self.s["recovery_cycle_active"]=True
         self.assertEqual(self.run_policy()["master_loss_exit_side"],"WAIT")
         self.s["recovery_cycle_active"]=False
