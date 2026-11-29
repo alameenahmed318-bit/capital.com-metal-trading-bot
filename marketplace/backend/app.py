@@ -30,7 +30,7 @@ from central_action_protocol import propose as propose_central_action, claim as 
 from telemetry_persistence import queue_closed_deals
 from trade_event_outbox import receive as receive_trade_events
 from terminal_risk_policy import check as terminal_risk_check
-from connection_resilience import database_call, DiagnosticQueue
+from connection_resilience import database_call, DiagnosticQueue, Busy
 from report_cache import archive_read, cutoff as report_cutoff
 from system_readiness import owner_readiness, position_management_status, entry_execution_status
 from bot_advisors import analyze_advisors
@@ -2129,8 +2129,14 @@ class Handler(SimpleHTTPRequestHandler):
                 saved=0
                 for start in range(0,len(candles),500):
                     batch=candles[start:start+500]
-                    sb("POST","/rest/v1/alzool_engine_market_candles?on_conflict=client_id,symbol,timeframe,candle_time",
-                       batch,admin=True,prefer="resolution=merge-duplicates,return=minimal")
+                    try:
+                        sb("POST","/rest/v1/alzool_engine_market_candles?on_conflict=client_id,symbol,timeframe,candle_time",
+                           batch,admin=True,prefer="resolution=merge-duplicates,return=minimal")
+                    except (Busy,TimeoutError,ConnectionError,urllib.error.URLError):
+                        # Retry is safe: the archive has a unique market/candle key.
+                        # Never claim uncommitted candles were saved.
+                        return self.send_json(503,{"accepted":False,"retryable":True,
+                            "retry_after_seconds":60,"candles_saved":saved,"error":"historical archive temporarily busy"})
                     saved+=len(batch)
                 return self.send_json(200,{"accepted":True,"candles_saved":saved,"symbol":symbol,"timeframe":timeframe})
             if path=="/api/client/basic-settings":
