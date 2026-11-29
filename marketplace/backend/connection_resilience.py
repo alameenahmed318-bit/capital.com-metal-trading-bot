@@ -82,6 +82,9 @@ LIVE=Lane(6,5.,3.)
 BROWSER_AUTH=Lane(2,5.,3.)
 TERMINAL_AUTH=Lane(2,5.,3.)
 RESEARCH=Lane(2,5.,5.)
+# A single bounded slot for durable archive upserts, independent of research reads.
+# Never hold a live/auth slot while waiting on historical persistence.
+ARCHIVE_WRITE=Lane(1,2.,5.)
 DIAGNOSTICS=Lane(1,5.,5.)
 AUTH_FLIGHTS=SingleFlight()
 def database_call(fn,path,method,bearer=None,admin=False):
@@ -89,6 +92,8 @@ def database_call(fn,path,method,bearer=None,admin=False):
     if name=="alzool-diagnostic-batch":lane=DIAGNOSTICS
     elif path.startswith("/auth/v1/"):
         lane=TERMINAL_AUTH if admin else BROWSER_AUTH
+    elif admin and method=="POST" and path.split("?",1)[0]=="/rest/v1/alzool_engine_market_candles":
+        lane=ARCHIVE_WRITE
     elif name in ("strategy-evidence","specialist-research","alzool-offline-m1-diagnostic","alzool-closed-history") or "/alzool_engine_signal_events" in path or "/alzool_engine_market_candles" in path:
         lane=RESEARCH
     else:lane=LIVE

@@ -86,12 +86,12 @@ def evaluate(d,item,settings,now,*,legacy=False):
         # WAIT is a neutral analysis, not a failure to participate.
         excluded=set()
         evaluated=meta.all_forecasts(pilot)
-        # Unvalidated monitor predictions remain visible to the master and
-        # learner, but cannot authorize fallback entries while meta is unavailable.
-        eligible_forecasts=evaluated if pilot.get("status")=="READY" else {
-            n:v for n,v in evaluated.items() if n in (pilot.get("raw") or {})}
-        forecasts={n:clamp(v,-1.,1.) for n,v in eligible_forecasts.items() if abs(v)>1e-9}
+        # The lightweight master path works even when native training runs
+        # out of memory. Monitored advisers earn participation through mature
+        # independent quote evidence, rather than a permanent worker veto.
         master_profile=pilot.get("model_profile") or meta.performance_profile([])
+        eligible_forecasts=evaluated if pilot.get("status")=="READY" else meta.fallback_forecasts(pilot,master_profile)
+        forecasts={n:clamp(v,-1.,1.) for n,v in eligible_forecasts.items() if abs(v)>1e-9}
         weights=master_profile["weights"]
         signed=sum(weights[n]*v for n,v in forecasts.items())
         evidence_mass=sum(weights[n]*abs(v) for n,v in forecasts.items())
@@ -172,7 +172,7 @@ def evaluate(d,item,settings,now,*,legacy=False):
             evaluated_models=list(evaluated),model_sample_counts=master_profile["counts"],
             meta_training_status=pilot.get("training_status",pilot.get("status")),
             meta_fallback=pilot.get("status")!="READY",
-            weights_kind="MASTER_PERFORMANCE_PRIOR",confidence_kind="BOUNDED_EVIDENCE_NOT_PROBABILITY",
+            weights_kind="MASTER_QUOTE_AFTER_SPREAD_OR_PRIOR",weight_basis=master_profile.get("weight_basis",{}),model_mean_after_spread_atr=master_profile.get("mean_after_spread_atr",{}),confidence_kind="BOUNDED_EVIDENCE_NOT_PROBABILITY",
             memory_status=pilot.get("memory_status","LOADING"),forecast_horizons=pilot.get("horizons",{}),
             catboost_weight=pilot.get("catboost_weight"),xgboost_weight=pilot.get("xgboost_weight"),
             weight_statuses=master_profile["statuses"],

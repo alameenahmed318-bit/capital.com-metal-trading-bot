@@ -39,13 +39,23 @@ class PilotTest(unittest.TestCase):
                 i=m.NAMES.index(n)*2
                 self.assertEqual(vec[i:i+2],[row["monitor"][n],1.])
     def test_master_adaptive_weights_never_hard_zero(self):
-        rows=[{"raw":{"TCN":.2},"monitor":{"GRU":-.4},"y":[1.,-2.]} for _ in range(120)]
+        rows=[{"at":i*120,"end":i*120+60,"horizons":{"TCN":1,"GRU":1},"raw":{"TCN":.2},"monitor":{"GRU":-.4},"y":[1.,-2.]} for i in range(120)]
         p=m.performance_profile(rows)
         self.assertEqual(set(p["weights"]),set(m.NAMES))
         self.assertAlmostEqual(sum(p["weights"].values()),1.)
         self.assertTrue(all(w>0 for w in p["weights"].values()))
         self.assertGreater(p["weights"]["TCN"],p["weights"]["GRU"])
         self.assertEqual(p["counts"]["GRU"],120)
+        self.assertEqual(p["weight_basis"]["TCN"],"QUOTE_AFTER_SPREAD")
+        self.assertEqual(p["weight_basis"]["Extra Trees"],"PRIOR_NOT_EARNED")
+        self.assertAlmostEqual(p["mean_after_spread_atr"]["TCN"],1.0)
+        self.assertAlmostEqual(p["mean_after_spread_atr"]["GRU"],-2.0)
+    def test_weight_rejects_overlapping_and_wrong_horizon(self):
+        rows=[{"at":i*10,"end":i*10+60,"horizons":{"TCN":1,"GRU":3},"raw":{"TCN":.2,"GRU":.4},"y":[.1,-.2]} for i in range(120)]
+        p=m.performance_profile(rows)
+        self.assertEqual(p["counts"]["TCN"],20)
+        self.assertEqual(p["counts"]["GRU"],0)
+        self.assertEqual(p["weight_basis"]["TCN"],"PRIOR_NOT_EARNED")
     def test_strength_not_unanimity_or_probability(self):
         self.assertLess(m.calibrated_strength(.03,.03),.2)
         self.assertLess(m.calibrated_strength(.2,.2),.8)
@@ -152,6 +162,19 @@ class PilotTest(unittest.TestCase):
             trial=evaluate({**d,"master":{"hybrid_meta_demo":monitor_only}},self.item(),{},now)
             self.assertFalse(trial["approved"])
             self.assertEqual(trial["reason"],"NO_FRESH_AI_EVIDENCE")
+    def test_resource_limited_monitor_can_earn_participation(self):
+        rows=[{"at":i*120,"end":i*120+60,"horizons":{"CatBoost":1,"GRU":1},
+               "monitor":{"CatBoost":.6,"GRU":-.7},"y":[.8,-.8]} for i in range(60)]
+        p=m.performance_profile(rows)
+        self.assertTrue(p["fallback_qualified"]["CatBoost"])
+        self.assertFalse(p["fallback_qualified"]["GRU"])
+        row={"raw":{"TiRex-2":.4},"monitor":{"CatBoost":.6,"GRU":-.7},
+             "horizons":{"CatBoost":1,"GRU":1,"TiRex-2":1}}
+        self.assertEqual(m.fallback_forecasts(row,p),{"TiRex-2":.4,"CatBoost":.6})
+        self.assertEqual(m.fallback_forecasts(row,m.performance_profile(rows[:59])),row["raw"])
+        row["horizons"]["CatBoost"]=3
+        self.assertEqual(m.fallback_forecasts(row,p),row["raw"])
+        self.assertFalse(m.performance_profile(rows[:30]+[{**r,"y":[-.8,.8]} for r in rows[30:]])["fallback_qualified"]["CatBoost"])
     def test_matching_ready_prediction_keeps_current_forecasts(self):
         key=("test","XAUUSD")
         row={"key":key,"bar":1000,"at":1065.,"raw":{"TiRex-2":.5},"horizons":{"TiRex-2":1}}

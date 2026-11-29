@@ -123,28 +123,52 @@ def calibrated_strength(signed,mass,profile=None):
     return max(-.95,min(.95,s/(.15+.65*m)))
 
 def performance_profile(rows):
-    """Master-only bounded weights from matured same-market quote outcomes.
-    No local approval gate and no permanent zero. Missing predictions are not
-    reallocated to the remaining models. These are proxy scores, not deal P&L.
+    """Independent, matured one-minute quote outcomes. y already pays entry
+    and exit spread; do not subtract it twice. Commission/slippage are not
+    observed for hypothetical model trades; report this explicitly.
     """
-    factors={};statuses={};counts={}
+    factors={};statuses={};counts={};means={};fallback_qualified={};prior=.75
     for n in NAMES:
-        outcomes=[]
-        for r in rows[-240:]:
+        outcomes=[];last_end=-1
+        for r in sorted(rows[-600:],key=lambda x:num(x.get("at"),-1)):
+            at=num(r.get("at"),-1);end=num(r.get("end"),-1)
+            if at<0 or end<at+60 or end>at+75 or at<last_end:continue
+            if (r.get("horizons") or {}).get(n)!=1:continue
             v=all_forecasts(r).get(n)
-            if v is not None and abs(v)>.05:
-                outcomes.append(r["y"][0 if v>0 else 1]-.3)
-        q=outcomes[-120:];counts[n]=len(q)
-        factor=.75;status="COLLECTING"
+            y=r.get("y")
+            if v is None or abs(v)<=.05 or not isinstance(y,(list,tuple)) or len(y)!=2:continue
+            net=y[0 if v>0 else 1]
+            if isinstance(net,bool) or not isinstance(net,(int,float)) or not math.isfinite(net):continue
+            # Additional costs, if measured by a future validated source;
+            # missing costs are not presented as measured zero.
+            extra=r.get("measured_extra_cost_atr")
+            if isinstance(extra,(int,float)) and not isinstance(extra,bool) and math.isfinite(extra) and extra>=0:net-=extra
+            outcomes.append(float(net));last_end=end
+        q=outcomes[-120:];counts[n]=len(q);means[n]=sum(q)/len(q) if q else None
+        factor=prior;status="COLLECTING_PRIOR"
         if len(q)>=30:
-            # Shrink toward neutral with small samples; repeated losses
-            # reduce influence but do not remove future learning evidence.
-            mean=sum(q)/len(q)
-            factor=max(.15,min(1.5,.75+mean*len(q)/(len(q)+60)))
+            mean=means[n]
+            factor=max(.15,min(1.5,prior+mean*len(q)/(len(q)+60)))
             status="REDUCED" if factor<.60 else "STRONGER" if factor>.90 else "ADAPTIVE"
         factors[n]=factor;statuses[n]=status
+        # Require two positive chronological groups after spread and stress.
+        recent=q[-60:];fallback_qualified[n]=(len(recent)==60 and
+            sum(v-.15 for v in recent[:30])>0 and sum(v-.15 for v in recent[30:])>0)
     total=sum(factors.values())
-    return {"weights":{n:factors[n]/total for n in NAMES},"statuses":statuses,"counts":counts}
+    return {"weights":{n:factors[n]/total for n in NAMES},"statuses":statuses,"counts":counts,
+            "mean_after_spread_atr":means,"factors":factors,"fallback_qualified":fallback_qualified,
+            "weight_basis":{n:"QUOTE_AFTER_SPREAD" if counts[n]>=30 else "PRIOR_NOT_EARNED" for n in NAMES},
+            "metric":"MATURED_ONE_MINUTE_BID_ASK_PROXY_NOT_REALIZED_PNL"}
+
+def fallback_forecasts(row,profile):
+    """No native ML imports. Allow independently qualified monitored forecasts.
+    Missing or unqualified observations remain learning evidence only.
+    """
+    raw=row.get("raw") or {}
+    horizons=row.get("horizons") or {}
+    earned=profile.get("fallback_qualified") or {}
+    return {n:v for n,v in all_forecasts(row).items() if n in raw or
+            (earned.get(n) is True and horizons.get(n)==1)}
 
 def vector(row,excluded=()):
     x=[];forecasts=all_forecasts(row)
@@ -253,7 +277,7 @@ def work(row):
         except Exception:pass
     if p and at>=p["at"]+60:
         if at<=p["at"]+75 and not any(r["bar"]==p["bar"] for r in rows):
-            rows.append({**p,"end":at,"y":[(row["bid"]-p["ask"])/p["atr"],(p["bid"]-row["ask"])/p["atr"]]})
+            rows.append({**p,"end":at,"y":[(row["bid"]-p["ask"])/p["atr"],(p["bid"]-row["ask"])/p["atr"]],"outcome_basis":"BID_ASK_AFTER_SPREAD","commission_slippage_measured":False})
             del rows[:-3000]
             queue_memory(key,rows[-1])
             try:save(key,rows)

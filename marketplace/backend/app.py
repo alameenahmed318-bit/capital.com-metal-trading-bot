@@ -28,7 +28,9 @@ from strategy_versions import versions as strategy_versions, get_active as get_a
 from auto_research import schedule as schedule_automatic_research
 from central_action_protocol import propose as propose_central_action, claim as claim_central_action
 from telemetry_persistence import queue_closed_deals
-from connection_resilience import database_call, DiagnosticQueue
+from trade_event_outbox import receive as receive_trade_events
+from terminal_risk_policy import check as terminal_risk_check
+from connection_resilience import database_call, DiagnosticQueue, Busy
 from report_cache import archive_read, cutoff as report_cutoff
 from system_readiness import owner_readiness, position_management_status, entry_execution_status
 from bot_advisors import analyze_advisors
@@ -41,6 +43,7 @@ from client_access import (PUBLIC_UI_ASSETS, PROTECTED_OWNER_ASSETS, OWNER_READ_
 from groq_advisor import verify_credentials as verify_groq_credentials
 from smart_profit_advice import master_bias, profit_settings_for_terminal
 import master_loss_exit
+import master_stop_plan
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPABASE_URL=os.getenv("SUPABASE_URL","").rstrip("/")
@@ -112,8 +115,13 @@ def sb(method,path,payload=None,bearer=None,admin=False,prefer=None):
             elif method=="POST":
                 if not isinstance(payload,dict):raise ValueError("Market-scoped identity required")
                 payload={**payload,"market":ENGINE_MARKET}
-        if ENGINE_MARKET=="XAUUSD":
-            path=path.replace("/rest/v1/alzool_btc_trade_settings","/rest/v1/alzool_engine_trade_settings")
+    # Canonical settings table: isolate reads/writes by market in both lanes.
+    if path.split("?",1)[0]=="/rest/v1/alzool_engine_trade_settings":
+        if method in ("GET","PATCH","DELETE"):
+            path+=("&" if "?" in path else "?")+"market=eq."+ENGINE_MARKET
+        elif method=="POST":
+            if not isinstance(payload,dict):raise ValueError("Market-scoped settings required")
+            payload={**payload,"market":ENGINE_MARKET}
     if not SUPABASE_URL: raise RuntimeError("SUPABASE_URL is not configured")
     if not btc_database_ready():
         raise RuntimeError("BTC_SUPABASE_PROJECT_MISMATCH: refusing to access the gold database")
@@ -377,19 +385,19 @@ def _owner_trade_settings_view(settings):
                     "max_total_lots","addon_max_lot","cooling_max_lot","recovery_max_lot"):
             pm.pop(key,None)
     if not pm.get("stop_loss_user_configured"):
-        copy["stop_loss_enabled"]=False
+        copy["stop_loss_enabled"]=True
     copy["position_management"]=pm
     return copy
 
 
 def _fetch_trade_settings(client_id):
     encoded=urllib.parse.quote(client_id,safe="")
-    rows=sb("GET","/rest/v1/alzool_btc_trade_settings?client_id=eq."+encoded+
+    rows=sb("GET","/rest/v1/alzool_engine_trade_settings?client_id=eq."+encoded+
             "&select=single_enabled,single_profit_target,group_enabled,group_profit_target,stop_loss_enabled,stop_loss_mode,stop_loss_value,position_management&limit=1",admin=True)
     clients=sb("GET","/rest/v1/alzool_engine_clients?client_id=eq."+encoded+
                "&select=trading_enabled&limit=1",admin=True)
     settings=rows[0] if rows else {"single_enabled":False,"single_profit_target":1,
-        "group_enabled":False,"group_profit_target":5,"stop_loss_enabled":False,"stop_loss_mode":"ATR",
+        "group_enabled":False,"group_profit_target":5,"stop_loss_enabled":True,"stop_loss_mode":"ATR",
         "stop_loss_value":1.8,"position_management":{"mode":"AI","addon_enabled":False,"addon_max":0,
         "addon_lot":0.01,"addon_distance_points":0,"addon_multiplier":1.5,"addon_max_lot":0.05,
         "cooling_enabled":False,"cooling_max":0,"cooling_lot":0.01,"cooling_distance_points":0,
@@ -500,7 +508,7 @@ def clean_telemetry_rows(rows, allowed, limit=200):
         for key in allowed:
             if key not in item: continue
             value=item[key]
-            if key in ("symbol","comment","strategy_comment","ticket","magic","position_id"):
+            if key in ("symbol","comment","strategy_comment","ticket","magic","position_id","trade_source","order_ticket"):
                 row[key]=str(value)[:120]
             elif key in ("type","state","entry","reason","deal_type","strategy_id"):
                 try: row[key]=int(value)
@@ -962,7 +970,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if banned(u): return self.send_json(403,{"error":"تم إيقاف هذا الحساب من الإدارة"})
                 client_id,item=connection_for_authenticated_user(u)
                 if not client_id: return self.send_json(409,{"error":"لا يوجد اتصال MT5 مرخّص لهذا الحساب"})
-                rows=sb("GET","/rest/v1/alzool_btc_trade_settings?client_id=eq."+urllib.parse.quote(client_id,safe="")+
+                rows=sb("GET","/rest/v1/alzool_engine_trade_settings?client_id=eq."+urllib.parse.quote(client_id,safe="")+
                         "&select=single_enabled,single_profit_target,group_enabled,group_profit_target,stop_loss_enabled,stop_loss_mode,stop_loss_value,position_management,updated_at&limit=1",admin=True)
                 settings=rows[0] if rows else {"single_enabled":False,"single_profit_target":1,
                     "group_enabled":False,"group_profit_target":5,"stop_loss_enabled":False,
@@ -1244,10 +1252,30 @@ class Handler(SimpleHTTPRequestHandler):
             if not confirmation["approved"]:
                 gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
                       "expires_at_unix":0,"reason_ar":confirmation["reason_ar"]}
+            if not terminal_risk_check(item):
+                ready=False
+                gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
+                      "expires_at_unix":0,"reason_ar":"تحديث الإكسبرت وحماية حجم الصفقة مطلوبان قبل فتح مراكز جديدة"}
+            stop_plan=master_stop_plan.plan(item,decision,signal,time.time()) if mode=="MASTER" and terminal_is_owner(client_id) else {}
+            if ready and mode=="MASTER" and terminal_is_owner(client_id) and not stop_plan.get("master_stop_price"):
+                ready=False
+                gate={**gate,"approved":False,"status":"WAIT","authorization_id":None,
+                      "expires_at_unix":0,"reason_ar":"الماستر ينتظر سياق السعر لتحديد الحماية الهيكلية"}
+            buy_protection=master_stop_plan.plan(item,decision,"BUY",time.time()) if mode=="MASTER" and terminal_is_owner(client_id) else {}
+            sell_protection=master_stop_plan.plan(item,decision,"SELL",time.time()) if mode=="MASTER" and terminal_is_owner(client_id) else {}
             council_event=build_council_event(client_id,decision,gate,trading_enabled)
             queue_ai_diagnostic_event(council_event)
             bar_time=int(finite_number(decision.get("bar_time",0)))
             output_signal=signal if ready else ("WAIT" if signal in ("BUY","SELL") else signal)
+            exit_report=master_loss_exit.propose(decision,item,review_report,mode,bar_fresh,terminal_is_owner(client_id),datetime.now(timezone.utc).timestamp())
+            if mode=="MASTER" and bar_time>0 and item.get("positions"):
+                # Per-bar, per-outcome audit. No database wait on order path.
+                exit_key=hashlib.sha256(json.dumps([client_id,item.get("symbol"),bar_time,
+                    exit_report["master_loss_exit_side"],exit_report["master_loss_exit_reason"],
+                    exit_report["master_loss_exit_keys"]]).encode()).hexdigest()
+                queue_ai_diagnostic_event({"event_id":"master-loss-review:"+exit_key,
+                    "client_id":client_id,"event_type":"MASTER_LOSS_EXIT_AUDIT",
+                    "payload":{"symbol":item.get("symbol"),"bar_time":bar_time,**exit_report}})
             full_decision={"symbol":item.get("symbol",""),"signal":output_signal,
                 "confidence":confidence,"reason_ar":(decision.get("reason_ar","بانتظار اكتمال بيانات التحليل") if ready else gate.get("reason_ar","تم رفض الدخول بواسطة المجلس أو الحماية")),
                 "decision_reason_ar":decision.get("reason_ar","بانتظار اكتمال بيانات التحليل"),
@@ -1256,7 +1284,10 @@ class Handler(SimpleHTTPRequestHandler):
                 "bar_time":bar_time,"entry_reference_price":finite_number(decision.get("entry_reference_price",0.0)),
                 "entry_atr":finite_number(decision.get("entry_atr",0.0)),"execution_ready":ready,"trading_enabled":trading_enabled,
                 **master_bias(decision,bar_fresh),"minimum_confidence":None,"entry_review":review_report,
-                **master_loss_exit.propose(decision,item,review_report,mode,bar_fresh,terminal_is_owner(client_id),datetime.now(timezone.utc).timestamp()),
+                **exit_report,**stop_plan,
+                "master_buy_protection":buy_protection.get("master_stop_price",0),
+                "master_sell_protection":sell_protection.get("master_stop_price",0),
+                "master_protection_expires":min(buy_protection.get("master_stop_expires",0),sell_protection.get("master_stop_expires",0)),
                 "entry_council_mode":mode,"master":decision.get("master",{}),
                 # Retain the old wire key for compatibility, but this route is no longer demo-only.
                 "master_direct_demo":False,
@@ -1920,7 +1951,13 @@ class Handler(SimpleHTTPRequestHandler):
                 from parallel_shadow import accept
                 cid=data.get("client")
                 if cid not in ids(sb,u["id"],ENGINE_MARKET):return self.send_json(403,{"error":"invalid owner client"})
-                return self.send_json(200,accept(u["id"],ENGINE_MARKET,arena_master.context(cid,CONNECTIONS.get(cid) or {}),data))
+                result=accept(u["id"],ENGINE_MARKET,arena_master.context(cid,CONNECTIONS.get(cid) or {}),data)
+                if result.get("accepted"):
+                    from parallel_shadow import snapshot
+                    diag=snapshot(u["id"],ENGINE_MARKET)
+                    queue_ai_diagnostic_event({"event_id":"parallel-diagnostic:"+hashlib.sha256((cid+":"+str(data.get("bar_time"))).encode()).hexdigest(),
+                        "client_id":cid,"event_type":"PARALLEL_FORECAST_DIAGNOSTICS","payload":diag})
+                return self.send_json(200,result)
             if path=="/api/ai/arena/live-forecast":
                 u=owner(token)
                 from model_arena_api import ids
@@ -2103,8 +2140,14 @@ class Handler(SimpleHTTPRequestHandler):
                 saved=0
                 for start in range(0,len(candles),500):
                     batch=candles[start:start+500]
-                    sb("POST","/rest/v1/alzool_engine_market_candles?on_conflict=client_id,symbol,timeframe,candle_time",
-                       batch,admin=True,prefer="resolution=merge-duplicates,return=minimal")
+                    try:
+                        sb("POST","/rest/v1/alzool_engine_market_candles?on_conflict=client_id,symbol,timeframe,candle_time",
+                           batch,admin=True,prefer="resolution=merge-duplicates,return=minimal")
+                    except (Busy,TimeoutError,ConnectionError,urllib.error.URLError):
+                        # Retry is safe: the archive has a unique market/candle key.
+                        # Never claim uncommitted candles were saved.
+                        return self.send_json(503,{"accepted":False,"retryable":True,
+                            "retry_after_seconds":60,"candles_saved":saved,"error":"historical archive temporarily busy"})
                     saved+=len(batch)
                 return self.send_json(200,{"accepted":True,"candles_saved":saved,"symbol":symbol,"timeframe":timeframe})
             if path=="/api/client/basic-settings":
@@ -2125,7 +2168,7 @@ class Handler(SimpleHTTPRequestHandler):
                          "group_profit_target","stop_loss_enabled","stop_loss_mode","stop_loss_value"}
                 if not isinstance(data,dict) or not data or set(data)-allowed:
                     return self.send_json(400,{"error":"لا يسمح بتعديل إعدادات AI أو الاستراتيجيات أو أي إعدادات متقدمة"})
-                query="/rest/v1/alzool_btc_trade_settings?client_id=eq."+urllib.parse.quote(lic["client_id"],safe="")
+                query="/rest/v1/alzool_engine_trade_settings?client_id=eq."+urllib.parse.quote(lic["client_id"],safe="")
                 stored=sb("GET",query+"&select=single_enabled,single_profit_target,group_enabled,group_profit_target,stop_loss_enabled,stop_loss_mode,stop_loss_value,position_management&limit=1",admin=True)
                 prior=stored[0] if stored else get_trade_settings(lic["client_id"]) or {}
                 fields=dict(basic_settings(prior))
@@ -2149,7 +2192,7 @@ class Handler(SimpleHTTPRequestHandler):
                 row={**fields,"client_id":lic["client_id"],
                      "position_management":pm if isinstance(pm,dict) else {},
                      "updated_at":datetime.now(timezone.utc).isoformat()}
-                sb("POST","/rest/v1/alzool_btc_trade_settings?on_conflict=client_id",
+                sb("POST","/rest/v1/alzool_engine_trade_settings?on_conflict=client_id",
                    row,admin=True,prefer="resolution=merge-duplicates,return=representation")
                 TRADE_SETTINGS_CACHE.pop(lic["client_id"],None)
                 return self.send_json(200,{"saved":True,"settings":basic_settings(row),
@@ -2187,14 +2230,14 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(400,{"error":"أهداف الربح يجب أن تكون أرقامًا موجبة وبعملة الحساب"})
                 if single_target>100000000 or group_target>100000000:
                     return self.send_json(400,{"error":"قيمة هدف الربح أكبر من الحد المسموح"})
-                existing=sb("GET","/rest/v1/alzool_btc_trade_settings?client_id=eq."+urllib.parse.quote(client_id,safe="")+
+                existing=sb("GET","/rest/v1/alzool_engine_trade_settings?client_id=eq."+urllib.parse.quote(client_id,safe="")+
                     "&select=stop_loss_enabled,stop_loss_mode,stop_loss_value,position_management&limit=1",admin=True)
-                prior=existing[0] if existing else {"stop_loss_enabled":False,"stop_loss_mode":"ATR","stop_loss_value":1.8}
+                prior=existing[0] if existing else {"stop_loss_enabled":True,"stop_loss_mode":"ATR","stop_loss_value":1.8}
                 prior_pm=prior.get("position_management") if isinstance(prior.get("position_management"),dict) else {}
                 stop_loss_user_configured=(data.get("stop_loss_user_configured") is True or
                     prior_pm.get("stop_loss_user_configured") is True)
                 stop_loss_enabled=(data.get("stop_loss_enabled",prior.get("stop_loss_enabled")) is True
-                    if stop_loss_user_configured else False)
+                    if stop_loss_user_configured else True)
                 stop_loss_mode=str(data.get("stop_loss_mode",prior.get("stop_loss_mode","ATR"))).upper()
                 stop_loss_value=finite_number(data.get("stop_loss_value",prior.get("stop_loss_value",1.8)),0)
                 if stop_loss_mode not in ("POINTS","ATR"):
@@ -2298,7 +2341,7 @@ class Handler(SimpleHTTPRequestHandler):
                      "stop_loss_mode":stop_loss_mode,"stop_loss_value":stop_loss_value,
                      "position_management":clean_pm,
                      "updated_at":datetime.now(timezone.utc).isoformat()}
-                saved=sb("POST","/rest/v1/alzool_btc_trade_settings?on_conflict=client_id",row,admin=True,
+                saved=sb("POST","/rest/v1/alzool_engine_trade_settings?on_conflict=client_id",row,admin=True,
                          prefer="resolution=merge-duplicates,return=representation")
                 current=TRADE_SETTINGS_CACHE.get(client_id)
                 cache_row=dict(row)
@@ -2373,16 +2416,16 @@ class Handler(SimpleHTTPRequestHandler):
                 if enabled and data.get("confirmed_risk") is not True:
                     return self.send_json(400,{"error":"يلزم تأكيد المخاطر لتفعيل الإدارة المركزية"})
                 cid=urllib.parse.quote(identity["client_id"],safe="")
-                rows=sb("GET","/rest/v1/alzool_btc_trade_settings?client_id=eq."+cid+
+                rows=sb("GET","/rest/v1/alzool_engine_trade_settings?client_id=eq."+cid+
                     "&select=position_management&limit=1",admin=True)
                 pm=dict((rows[0] if rows else {}).get("position_management") or {})
                 pm["central_actions_enabled"]=enabled
                 if rows:
-                    changed=sb("PATCH","/rest/v1/alzool_btc_trade_settings?client_id=eq."+cid,
+                    changed=sb("PATCH","/rest/v1/alzool_engine_trade_settings?client_id=eq."+cid,
                         {"position_management":pm,"updated_at":datetime.now(timezone.utc).isoformat()},
                         admin=True,prefer="return=representation")
                 else:
-                    changed=sb("POST","/rest/v1/alzool_btc_trade_settings",
+                    changed=sb("POST","/rest/v1/alzool_engine_trade_settings",
                         {"client_id":identity["client_id"],"position_management":pm},
                         admin=True,prefer="return=representation")
                 if not changed:return self.send_json(502,{"error":"لم يتم حفظ مفتاح الإدارة"})
@@ -2399,18 +2442,18 @@ class Handler(SimpleHTTPRequestHandler):
                 if requested in ("ADVISORY","MASTER") and data.get("confirmed_risk") is not True:
                     return self.send_json(400,{"error":"يجب تأكيد مخاطر التنفيذ التلقائي أولاً"})
                 cid=urllib.parse.quote(identity["client_id"],safe="")
-                rows=sb("GET","/rest/v1/alzool_btc_trade_settings?client_id=eq."+cid+
+                rows=sb("GET","/rest/v1/alzool_engine_trade_settings?client_id=eq."+cid+
                     "&select=position_management,stop_loss_enabled&limit=1",admin=True)
                 prior=rows[0] if rows else {}
                 pm=dict(prior.get("position_management") or {})
                 pm["entry_council_mode"]=requested
                 pm["entry_council_mode_user_selected"]=True
                 if rows:
-                    changed=sb("PATCH","/rest/v1/alzool_btc_trade_settings?client_id=eq."+cid,
+                    changed=sb("PATCH","/rest/v1/alzool_engine_trade_settings?client_id=eq."+cid,
                         {"position_management":pm,"updated_at":datetime.now(timezone.utc).isoformat()},
                         admin=True,prefer="return=representation")
                 else:
-                    changed=sb("POST","/rest/v1/alzool_btc_trade_settings",
+                    changed=sb("POST","/rest/v1/alzool_engine_trade_settings",
                         {"client_id":identity["client_id"],"position_management":pm},
                         admin=True,prefer="return=representation")
                 if not changed:return self.send_json(502,{"error":"تعذر حفظ سياسة الدخول"})
@@ -2541,6 +2584,7 @@ class Handler(SimpleHTTPRequestHandler):
                         "error":"حساب MT5 يحتوي مراكز أو أوامر لسوق آخر؛ استخدم حساب Deriv BTC تجريبي منفصل"})
                 if not bind_market_account(client_id,safe):
                     return self.send_json(409,{"accepted":False,"error":"معرّف السوق مرتبط بحساب MT5 مختلف أو مستخدم في السوق الآخر"})
+                event_ack=receive_trade_events(client_id,active_symbol,data.get("trade_events"),sb)
                 previous=CONNECTIONS.get(client_id,{})
                 if data.get("closed_deals_unchanged") is True:
                     # Compact heartbeat: the client only resends the historical
@@ -2548,12 +2592,12 @@ class Handler(SimpleHTTPRequestHandler):
                     closed_deals=previous.get("closed_deals") or []
                     action_entry_deals=previous.get("action_entry_deals") or []
                 else:
-                    closed_deals=clean_telemetry_rows(data.get("closed_deals"),("ticket","position_id","symbol","type","deal_type","entry","reason","volume","price","profit","commission","swap","fee","magic","comment","strategy_id","strategy_comment","time"),200)
+                    closed_deals=clean_telemetry_rows(data.get("closed_deals"),("ticket","position_id","symbol","type","deal_type","entry","reason","volume","price","profit","commission","swap","fee","magic","comment","strategy_id","strategy_comment","trade_source","order_ticket","time"),200)
                     # Only BTC chart deals enter BTC memory, even when MT5
                     # history still contains older gold transactions.
                     closed_deals=[d for d in closed_deals if str(d.get("symbol") or "")==active_symbol]
                     # Historical persistence must never block real-time ticks.
-                    action_entry_deals=clean_telemetry_rows(data.get("action_entry_deals"),("ticket","position_id","symbol","type","deal_type","entry","volume","price","profit","commission","swap","fee","comment","time"),200)
+                    action_entry_deals=clean_telemetry_rows(data.get("action_entry_deals"),("ticket","position_id","symbol","type","deal_type","entry","volume","price","profit","commission","swap","fee","comment","strategy_id","trade_source","magic","order_ticket","time"),200)
                     action_entry_deals=[d for d in action_entry_deals if str(d.get("symbol") or "")==active_symbol and d.get("entry")==0 and d.get("position_id")]
                     queue_closed_deals(client_id,closed_deals+action_entry_deals,sb)
                 candles=clean_telemetry_rows(data.get("closed_candles"),("time","open","high","low","close","tick_volume"),120)
@@ -2776,6 +2820,8 @@ class Handler(SimpleHTTPRequestHandler):
                 CONNECTIONS[client_id]={"client_id":client_id,"account":safe,"connected":True,
                     "symbol":str(data.get("symbol",""))[:40],"timeframe":str(data.get("timeframe",""))[:20],
                     "terminal_build":int(finite_number(data.get("terminal_build",0))),
+                    "risk_guard_required":True,
+                    "terminal_risk_policy":data.get("terminal_risk_policy") if isinstance(data.get("terminal_risk_policy"),dict) else {},
                     "mt5_position_management_enabled":(data.get("mt5_position_management_enabled")
                         if isinstance(data.get("mt5_position_management_enabled"),bool) else None),
                     "mt5_central_trading_enabled":(data.get("mt5_central_trading_enabled")
@@ -2803,7 +2849,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "received_at":now,"last_seen":now.isoformat()}
                 if strategy_decision:
                     btc_learning_snapshot(client_id,active_symbol,data.get("timeframe"),sb)
-                return self.send_json(200,{"accepted":True,"telemetry":True,
+                return self.send_json(200,{"accepted":True,"telemetry":True,"trade_event_ack":event_ack,
                     "market_owner_terminal":terminal_is_owner(client_id) if DUAL_MARKET_MODE else False,
                     "positions_received":len(positions),"orders_received":len(orders),
                     "closed_deals_received":len(closed_deals),

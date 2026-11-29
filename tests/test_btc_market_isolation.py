@@ -29,8 +29,9 @@ class MarketIsolationTests(unittest.TestCase):
 
     def test_market_has_own_settings_table(self):
         source=inspect.getsource(_fetch_trade_settings)
-        self.assertIn("alzool_btc_trade_settings",source)
-        self.assertNotIn("alzool_engine_trade_settings",source)
+        self.assertIn("alzool_engine_trade_settings",source)
+        self.assertNotIn("alzool_btc_trade_settings",source)
+        self.assertIn('market=eq.',inspect.getsource(app_module.sb))
 
     def test_btc_tuning_does_not_use_gold_profile(self):
         context={"atr_ratio":1.9,"regime":"تقلب مرتفع"}
