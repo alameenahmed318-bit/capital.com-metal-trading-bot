@@ -1,5 +1,5 @@
 """Explicit MASTER loss-exit proposal; no account-type restriction.
-Reuses the existing fresh MASTER direction review, not a calibrated exit model.
+Uses current MASTER directional evidence independently of entry approval.
 No order execution, fixed cash stop, or changes to emergency SL.
 """
 import math
@@ -17,12 +17,21 @@ def propose(decision, snapshot, review, mode, fresh, owner, now):
             "master_loss_exit_expires":0,"master_loss_exit_reason":"NO_FRESH_MASTER_EXIT"}
     if (not owner or mode!="MASTER" or not fresh
         or snapshot.get("recovery_cycle_active") is True
-        or snapshot.get("orders") or review.get("approved") is not True):
+        or snapshot.get("orders")):
         return result
-    direction=decision.get("decision")
+    trial=(decision.get("master") or {}).get("balanced_entry") or {}
+    # Entry eligibility, strategy ID and entry score do not determine exits.
+    if trial:
+        direction=trial.get("model_direction")
+        conviction=number(trial.get("model_conviction"))
+        mass=number(trial.get("evidence_mass"))
+        valid=bool(trial.get("used_models") and mass is not None and mass>0 and conviction is not None)
+        bias={"smart_profit_bias_valid":valid,"smart_profit_bias":conviction if valid else 0.0}
+    else:
+        direction=decision.get("decision")
+        bias=master_bias(decision,fresh)
     if direction not in ("BUY","SELL") or decision.get("symbol")!=snapshot.get("symbol"):
         return result
-    bias=master_bias(decision, fresh)
     if not bias["smart_profit_bias_valid"] or bias["smart_profit_bias"]*(1 if direction=="BUY" else -1)<=0:
         return result
     side="SELL" if direction=="BUY" else "BUY"
