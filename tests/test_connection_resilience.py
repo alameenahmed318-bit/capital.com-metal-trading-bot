@@ -87,6 +87,16 @@ class ResilienceTests(unittest.TestCase):
         self.assertIn('"candles_saved":saved',section)
         self.assertLess(section.index('except (Busy,TimeoutError'),section.index('saved+=len(batch)'))
         self.assertIn('resolution=merge-duplicates',section)
+    def test_ea_archive_retries_keep_pending_until_confirmed(self):
+        s=(Path(__file__).resolve().parents[1]/"mt5_client/ALZOOL_Multi_Market_Client_V309.mq5").read_text()
+        history=s.split("bool SendHistoricalBatch()",1)[1].split("int StrategyIdFromComment",1)[0]
+        self.assertIn("StringToCharArray(g_pendingHistoryBody",history)
+        self.assertIn("headers,3000,data,result,response_headers",history)
+        self.assertIn("if(code!=200 || !accepted || saved!=g_pendingHistoryCount)",history)
+        self.assertLess(history.index("if(code!=200 || !accepted"),history.index('g_pendingHistoryBody=""'))
+        self.assertIn("g_historyRetrySeconds=(int)MathMin(300,g_historyRetrySeconds*2)",s)
+        self.assertIn("g_nextHistoryAttemptMs=GetTickCount64()",s)
+        self.assertNotIn("g_lastHistoryAttempt",s)
     def test_worker_transport_is_bounded(self):
         s=(Path(__file__).resolve().parents[1]/"marketplace/backend/app.py").read_text()
         self.assertIn("return database_call(send,path,method,bearer=bearer,admin=admin)",s)
