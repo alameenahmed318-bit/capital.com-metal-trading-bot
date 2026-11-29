@@ -39,7 +39,7 @@ from client_access import (PUBLIC_UI_ASSETS, PROTECTED_OWNER_ASSETS, OWNER_READ_
                            OWNER_WRITE_ENDPOINTS, public_static, minimal_terminal_decision,
                            basic_settings)
 from groq_advisor import verify_credentials as verify_groq_credentials
-from smart_profit_advice import master_bias, profit_settings_for_terminal
+from smart_profit_advice import master_bias, master_profit_exit, profit_settings_for_terminal
 
 ROOT=Path(__file__).resolve().parents[2]
 SUPABASE_URL=os.getenv("SUPABASE_URL","").rstrip("/")
@@ -1254,7 +1254,8 @@ class Handler(SimpleHTTPRequestHandler):
                 "combination_id":int(finite_number(decision.get("combination_id",0))),
                 "bar_time":bar_time,"entry_reference_price":finite_number(decision.get("entry_reference_price",0.0)),
                 "entry_atr":finite_number(decision.get("entry_atr",0.0)),"execution_ready":ready,"trading_enabled":trading_enabled,
-                **master_bias(decision,bar_fresh),"minimum_confidence":None,"entry_review":review_report,
+                **master_bias(decision,bar_fresh),
+                **master_profit_exit(decision,item,bar_fresh,mode,control_settings,datetime.now(timezone.utc)),"minimum_confidence":None,"entry_review":review_report,
                 "entry_council_mode":mode,"master":decision.get("master",{}),
                 # Retain the old wire key for compatibility, but this route is no longer demo-only.
                 "master_direct_demo":False,
@@ -2777,7 +2778,7 @@ class Handler(SimpleHTTPRequestHandler):
                     # Server-verified owner identity, never a client-provided flag.
                     "owner_master_compatible":terminal_is_owner(client_id),
                     "smart_profit_capable":data.get("smart_profit_capable") is True,
-                    "smart_profit_runner_version":data.get("smart_profit_runner_version") if data.get("smart_profit_runner_version") in (304,307) else None,
+                    "smart_profit_runner_version":data.get("smart_profit_runner_version") if data.get("smart_profit_runner_version") in (304,307,308,309) else None,
                     "smart_profit_mode_active":data.get("smart_profit_mode_active") is True,
                     "recovery_bidirectional_capable":data.get("recovery_bidirectional_capable") is True,
                     "recovery_cycle_active":data.get("recovery_cycle_active") is True,
