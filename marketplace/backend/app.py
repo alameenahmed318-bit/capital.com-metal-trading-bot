@@ -507,7 +507,7 @@ def clean_telemetry_rows(rows, allowed, limit=200):
         for key in allowed:
             if key not in item: continue
             value=item[key]
-            if key in ("symbol","comment","strategy_comment","ticket","magic","position_id"):
+            if key in ("symbol","comment","strategy_comment","ticket","magic","position_id","trade_source","order_ticket"):
                 row[key]=str(value)[:120]
             elif key in ("type","state","entry","reason","deal_type","strategy_id"):
                 try: row[key]=int(value)
@@ -1259,6 +1259,15 @@ class Handler(SimpleHTTPRequestHandler):
             queue_ai_diagnostic_event(council_event)
             bar_time=int(finite_number(decision.get("bar_time",0)))
             output_signal=signal if ready else ("WAIT" if signal in ("BUY","SELL") else signal)
+            exit_report=master_loss_exit.propose(decision,item,review_report,mode,bar_fresh,terminal_is_owner(client_id),datetime.now(timezone.utc).timestamp())
+            if mode=="MASTER" and bar_time>0 and item.get("positions"):
+                # Per-bar, per-outcome audit. No database wait on order path.
+                exit_key=hashlib.sha256(json.dumps([client_id,item.get("symbol"),bar_time,
+                    exit_report["master_loss_exit_side"],exit_report["master_loss_exit_reason"],
+                    exit_report["master_loss_exit_keys"]]).encode()).hexdigest()
+                queue_ai_diagnostic_event({"event_id":"master-loss-review:"+exit_key,
+                    "client_id":client_id,"event_type":"MASTER_LOSS_EXIT_AUDIT",
+                    "payload":{"symbol":item.get("symbol"),"bar_time":bar_time,**exit_report}})
             full_decision={"symbol":item.get("symbol",""),"signal":output_signal,
                 "confidence":confidence,"reason_ar":(decision.get("reason_ar","بانتظار اكتمال بيانات التحليل") if ready else gate.get("reason_ar","تم رفض الدخول بواسطة المجلس أو الحماية")),
                 "decision_reason_ar":decision.get("reason_ar","بانتظار اكتمال بيانات التحليل"),
@@ -1267,7 +1276,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "bar_time":bar_time,"entry_reference_price":finite_number(decision.get("entry_reference_price",0.0)),
                 "entry_atr":finite_number(decision.get("entry_atr",0.0)),"execution_ready":ready,"trading_enabled":trading_enabled,
                 **master_bias(decision,bar_fresh),"minimum_confidence":None,"entry_review":review_report,
-                **master_loss_exit.propose(decision,item,review_report,mode,bar_fresh,terminal_is_owner(client_id),datetime.now(timezone.utc).timestamp()),
+                **exit_report,
                 "entry_council_mode":mode,"master":decision.get("master",{}),
                 # Retain the old wire key for compatibility, but this route is no longer demo-only.
                 "master_direct_demo":False,
