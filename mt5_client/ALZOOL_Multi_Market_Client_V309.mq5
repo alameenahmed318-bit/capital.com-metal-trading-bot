@@ -1998,6 +1998,12 @@ bool SendLiveSnapshot()
 
 int OnInit()
 {
+   if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
+   {
+      Print("AL-ZOOL MASTER PROTECTION REVIEW: DEMO ACCOUNT REQUIRED");
+      return INIT_FAILED;
+   }
+
    if(!IsSupportedMarketSymbol(_Symbol) || _Period!=PERIOD_M1)
    {
       Print("AL-ZOOL: use supported XAUUSD or BTCUSD M1 chart.");
