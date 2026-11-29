@@ -16,6 +16,7 @@ from datetime import datetime,timezone
 from position_action_engine import plan_account_actions
 from recovery_basket_memory import claim_members
 from terminal_risk_policy import check as terminal_risk_check
+from master_stop_plan import plan as master_stop_plan
 
 _LOCK=threading.RLock()
 _PENDING={}
@@ -87,7 +88,12 @@ def _allowed(client_id,snapshot,decision,gate,council,risk,settings,now,council_
     # Existing-position add-on/cooling decisions use the position's price,
     # ATR, available Hybrid votes and owner settings. New-entry direction
     # must not veto independent position management after those checks.
-    return {"execution_ready":True,"mode":"PROPOSAL",
+    protection={}
+    if snapshot.get("risk_guard_required") is True:
+        protection=master_stop_plan(snapshot,decision,side,now.timestamp())
+        if not protection.get("master_stop_price"):
+            return blocked("الماستر ينتظر سياق السعر للحماية قبل إجراء إدارة جديد")
+    return {"execution_ready":True,"mode":"PROPOSAL",**protection,
         "side":side,"action":action["action"],
         "lot_cap":round(_num(action["lot_cap"]),8),
         "bar_time":bar,"fingerprint":_fingerprint(snapshot),
@@ -154,7 +160,7 @@ def claim(client_id,nonce,snapshot,decision,gate,council,risk,settings,db,now,co
         return {"execution_authorized":False,"reason_ar":"انتهت صلاحية لقطة MT5 بعد تسجيل التصريح"}
     if actual_now.timestamp()-verified["bar_time"]>125:
         return {"execution_authorized":False,"reason_ar":"انتهت صلاحية قرار الشمعة"}
-    return {"execution_authorized":True,"side":verified["side"],
+    return {"execution_authorized":True,**{k:v for k,v in verified.items() if k.startswith("master_stop_")},"side":verified["side"],
         "action":verified["action"],"lot_cap":verified["lot_cap"],
         "bar_time":verified["bar_time"],"expires_at_unix":int(time.time()+5),
         "reason_ar":"تصريح إجراء فريد ومحفوظ؛ تحقق من حدود MT5 المحلية"}
