@@ -7,7 +7,7 @@ sys.path.insert(0,str(ROOT/"research"))
 import parallel_shadow_worker as w
 
 def main():
-    w.NAMES=("TCN","Patch Transformer")
+    w.NAMES=("TCN","Patch Transformer","GRU")
     w.ENTRY_HORIZON=1
     w.USE_ANOMALY=False
     results={}
@@ -41,6 +41,19 @@ def main():
                 "monitor_only_pct":100*sum(r[1]=="MONITOR_ONLY" for r in rows)/len(rows),
                 "qualified_signals":len(signals),"net_proxy_atr":sum(signals),
                 "threshold_atr":fitted[2][n] if math.isfinite(fitted[2][n]) else None}
+        # Refit both tree advisers with the actual worker's chronological
+        # validation and untouched holdout, on the same archived fixture.
+        import arena_live_worker as tree
+        tree.ENTRY_HORIZON=1
+        records=[dict(zip(w.FIELDS,map(float,row))) for row in bars]
+        samples_tree=tree.entry_samples(records)
+        for name in ("CatBoost","Extra Trees"):
+            sides={}
+            for side in ("BUY","SELL"):
+                _,detail=tree.validated_fit(name,samples_tree,lambda r:r["time"],
+                    lambda r:r["end"],lambda r:r["x"],lambda r:r[side.lower()])
+                sides[side]=detail
+            report[name]={"sides":sides,"qualified":any(r.get("status")=="PASSED" for r in sides.values())}
         results[tag]={"symbol":data["symbol"],"source":data["source"],"models":report}
     print(json.dumps(results,indent=2,allow_nan=False))
     (ROOT/"review"/"alzool"/"offline_model_report.json").write_text(json.dumps(results,indent=2,allow_nan=False))
