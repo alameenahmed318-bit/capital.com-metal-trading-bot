@@ -202,7 +202,7 @@ def main(email=None,password=None,argv=None):
                 ctx=future.result()
                 if ctx.get("status")=="UNCHANGED":continue
                 if ctx.get("status")!="READY":
-                    note(market,"context","CONTEXT",ctx.get("status","UNKNOWN"));continue
+                    note(market,"context","CONTEXT",ctx.get("status","UNKNOWN"),ctx.get("reason",""));continue
                 cid=ctx["client"];symbol=ctx["symbol"];d=bind(market,cid,symbol)
                 if market not in jobs and time.monotonic()>=nextfit.get(market,0):
                     nextfit[market]=time.monotonic()+21600
