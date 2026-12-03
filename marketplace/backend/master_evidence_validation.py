@@ -55,3 +55,9 @@ def excluded_models(rows,names,forecasts):
         if len(q)>=60 and sum(q[-60:-30])<0 and sum(q[-30:])<0:
             excluded.append(n)
     return tuple(excluded)
+
+def compatible_exclusions(previous, horizons):
+    """Do not re-enable a losing adviser merely because another misses a poll."""
+    before=previous.get("forecast_horizons") or {}
+    return sorted(n for n in previous.get("excluded",())
+                  if n in before and (n not in horizons or before[n]==horizons[n]))
