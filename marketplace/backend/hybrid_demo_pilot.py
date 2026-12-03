@@ -5,7 +5,7 @@ No network, training, disk I/O or waits on the request/decision thread.
 import hashlib,json,math,os,queue,threading,time,urllib.parse
 from pathlib import Path
 from collections import deque
-from master_evidence_validation import split_rows, metrics, assess, excluded_models, EXTRA_STRESS_ATR
+from master_evidence_validation import split_rows, metrics, assess, excluded_models, compatible_exclusions, EXTRA_STRESS_ATR
 NAMES=("Extra Trees","TiRex-2","CatBoost","Chronos-Bolt Tiny","TCN","GRU","Patch Transformer")
 PARALLEL=NAMES[4:]
 VERSION="HYBRID_META_DEMO_V1"
@@ -349,7 +349,7 @@ def submit(row):
     if same:
         result=p
     else:
-        result={"status":"PENDING","excluded":list(p.get("excluded") or ()) if p.get("forecast_horizons")==horizons else [],"samples":p.get("samples",0),
+        result={"status":"PENDING","excluded":compatible_exclusions(p,horizons),"samples":p.get("samples",0),
                 "validation":p.get("validation") if p.get("forecast_horizons")==horizons else None,
                 "training_status":p.get("status","PENDING"),
                 "model_profile":(p.get("model_profile") if p.get("forecast_horizons")==horizons else None) or performance_profile([]),
