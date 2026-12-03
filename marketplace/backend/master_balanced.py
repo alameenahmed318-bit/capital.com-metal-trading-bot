@@ -155,7 +155,8 @@ def evaluate(d,item,settings,now,*,legacy=False):
     threshold=HYBRID_DEMO_THRESHOLD if use_pilot else THRESHOLD
     approved=bool(selected in SIDES and not tied and sides[selected]["score"]>=threshold)
     reason="READY" if approved else "TIE" if tied else "NO_ELIGIBLE_SIDE" if not ranking else "WEIGHTED_SCORE"
-    if not legacy and not forecasts:reason="NO_FRESH_AI_EVIDENCE"
+    if not legacy and not forecasts:
+        reason="META_UNVALIDATED_NO_QUALIFIED_DIRECTION" if use_pilot and (pilot.get("status")=="NOT_VALIDATED" or pilot.get("training_status")=="NOT_VALIDATED") and meta.all_forecasts(pilot) else "NO_FRESH_AI_EVIDENCE"
     elif not legacy and model_direction=="WAIT":reason="AI_DIRECTION_UNCLEAR"
     elif not legacy and not ranking:reason="AI_SIDE_NOT_ELIGIBLE"
     result={"version":LEGACY_VERSION if legacy else VERSION,"mode":"SHADOW_ONLY" if legacy else "ALL_ACCOUNT_MODES","selected":selected,
