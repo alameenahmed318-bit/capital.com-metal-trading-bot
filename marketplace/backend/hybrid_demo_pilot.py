@@ -5,7 +5,7 @@ No network, training, disk I/O or waits on the request/decision thread.
 import hashlib,json,math,os,queue,threading,time,urllib.parse
 from pathlib import Path
 from collections import deque
-from master_evidence_validation import split_rows, metrics, assess, excluded_models, compatible_exclusions, EXTRA_STRESS_ATR
+from master_evidence_validation import split_rows, metrics, assess, excluded_models, compatible_exclusions, select_policy, EXTRA_STRESS_ATR
 NAMES=("Extra Trees","TiRex-2","CatBoost","Chronos-Bolt Tiny","TCN","GRU","Patch Transformer")
 PARALLEL=NAMES[4:]
 VERSION="HYBRID_META_DEMO_V1"
@@ -225,11 +225,16 @@ def train(rows,excluded):
             return booster.inplace_predict(np.asarray(values,dtype=np.float32))
     b=NativePredictor()
     pa=[prediction(a,vector(r,excluded)) for r in v];pb=[prediction(b,vector(r,excluded)) for r in v]
-    # Both participate; weights are selected on prior validation only.
-    w=max((.25,.5,.75),key=lambda w:metrics([choose_blend(u,z,w) for u,z in zip(pa,pb)],v)["net_atr"])
+    # Select on validation only, never on holdout. Costs remain unchanged.
+    selected,candidates=select_policy(pa,pb,v)
+    details={"train":len(t),"validation":len(v),"holdout":len(holdout),
+             "stress_atr":EXTRA_STRESS_ATR,"validation_candidates":candidates}
+    if selected is None:
+        return None,{"passed":False,"reason":"NO_PROFITABLE_VALIDATION_POLICY",**details}
+    w=selected["weight"]
     ph=[choose_blend(prediction(a,vector(r,excluded)),prediction(b,vector(r,excluded)),w) for r in holdout]
-    report=assess(ph,holdout)
-    report.update(train=len(t),validation=len(v),holdout=len(holdout))
+    report=assess(ph,holdout,cutoff=selected["cutoff_atr"])
+    report.update(details,selected_policy=selected)
     return ((a,b,w) if report["passed"] else None),report
 def work(row):
     key=row["key"];at=row["at"]
@@ -269,7 +274,10 @@ def work(row):
     observed={n:int(row.get("horizons",{}).get(n,3)) for n in all_forecasts(row)}
     # Remember the last seen horizon even when a model misses a poll.
     signature=s.setdefault("horizons",{})
+    old_signature=dict(signature)
     signature.update(observed)
+    if old_signature and signature!=old_signature:
+        s["model"]=None;s["validation"]=None;s["next"]=0.
     def compatible(r):
         h=r.get("horizons") or {}
         return all(int(h.get(n,3))==signature.get(n,int(h.get(n,3))) for n in all_forecasts(r))
@@ -286,7 +294,7 @@ def work(row):
     selection_train,selection_validation,_=split_rows(eligible_rows)
     excluded=excluded_models(selection_train+selection_validation,NAMES,all_forecasts)
     if s["model"] and any(s.get("model_horizons",{}).get(n,3)!=h for n,h in signature.items()):
-        s["model"]=None;s["next"]=0.
+        s["model"]=None;s["validation"]=None;s["next"]=0.
     if len(eligible_rows)>=MIN_TRAIN and (at>=s["next"] or (s["model"] and s["model"][1]!=excluded and at>=s.get("exclude_retry",0.))):
         s["next"]=at+RETRAIN;s["exclude_retry"]=at+60
         if not training_resources_ready():
@@ -310,12 +318,13 @@ def work(row):
         result={"status":"RESOURCE_LIMIT" if s.get("error")=="INSUFFICIENT_MEMORY_HEADROOM" else "NOT_VALIDATED" if s.get("validation") else "BOOTSTRAP","samples":len(eligible_rows),"excluded":list(excluded),"error":s.get("error")}
     else:
         a,b,w=m[0];x=vector(row,excluded)
+        cutoff=(s.get("validation") or {}).get("cutoff_atr",EXTRA_STRESS_ATR)
         if not any(n not in excluded for n in all_forecasts(row)):result={"status":"NO_ADVICE","samples":len(eligible_rows),"excluded":list(excluded)}
         else:
             ca=prediction(a,x);xb=prediction(b,x);p=choose_blend(ca,xb,w)
             side=max(range(2),key=lambda i:p[i])
-            result={"status":"READY","direction":SIDES[side] if p[side]>EXTRA_STRESS_ATR and p[0]!=p[1] else "WAIT",
-                "predicted_atr":dict(zip(SIDES,p)),"catboost_weight":w,"xgboost_weight":1-w,
+            result={"status":"READY","direction":SIDES[side] if p[side]>cutoff and p[0]!=p[1] else "WAIT",
+                "predicted_atr":dict(zip(SIDES,p)),"cutoff_atr":cutoff,"catboost_weight":w,"xgboost_weight":1-w,
                 "samples":len(eligible_rows),"excluded":list(excluded),"advisers":[n for n in all_forecasts(row) if n not in excluded]}
     with LOCK:
         if len(PUBLISHED)>=32 and key not in PUBLISHED:PUBLISHED.pop(next(iter(PUBLISHED)))
