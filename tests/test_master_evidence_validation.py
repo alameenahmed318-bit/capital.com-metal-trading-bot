@@ -1,6 +1,6 @@
 import pathlib,sys,unittest
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"marketplace"/"backend"))
-from master_evidence_validation import split_rows,assess,metrics,excluded_models
+from master_evidence_validation import split_rows,assess,metrics,excluded_models,compatible_exclusions
 
 def rows(n=200,y=(1.,-1.)):
     return [{"at":i*60,"end":i*60+60,"y":list(y),"pred":{"A":1.,"B":-1.}} for i in range(n)]
@@ -22,6 +22,10 @@ class EvidenceValidationTests(unittest.TestCase):
         r=rows(60)
         self.assertEqual(excluded_models(r,["A","B"],lambda x:x["pred"]),("B",))
         self.assertEqual(excluded_models(r+rows(60,(-1.,1.)),["A","B"],lambda x:x["pred"]),("A",))
+    def test_missing_adviser_does_not_clear_quarantine(self):
+        p={"excluded":["A","B"],"forecast_horizons":{"A":1,"B":1}}
+        self.assertEqual(compatible_exclusions(p,{"A":1}),["A","B"])
+        self.assertEqual(compatible_exclusions(p,{"A":3}),["B"])
     def test_length_mismatch(self):
         with self.assertRaises(ValueError): assess([],rows(1))
 
