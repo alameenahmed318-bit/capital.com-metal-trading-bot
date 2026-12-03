@@ -84,8 +84,8 @@ def evaluate(d,item,settings,now,*,legacy=False):
     if use_pilot:
         # All fresh analyses go to the master, including locally unvalidated ones.
         # WAIT is a neutral analysis, not a failure to participate.
-        excluded=set()
-        evaluated=meta.all_forecasts(pilot)
+        excluded=set(pilot.get("excluded") or ())
+        evaluated={n:v for n,v in meta.all_forecasts(pilot).items() if n not in excluded}
         # Unvalidated monitor predictions remain visible to the master and
         # learner, but cannot authorize fallback entries while meta is unavailable.
         eligible_forecasts=evaluated if pilot.get("status")=="READY" else {
