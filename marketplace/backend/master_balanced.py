@@ -168,7 +168,7 @@ def evaluate(d,item,settings,now,*,legacy=False):
 
     if use_pilot:
         result.update(version=meta.VERSION,meta_status=pilot.get("status"),meta_samples=pilot.get("samples",0),
-            excluded=[],meta_predictions=pilot.get("predicted_atr"),
+            excluded=sorted(excluded),meta_validation=pilot.get("validation"),meta_predictions=pilot.get("predicted_atr"),
             evaluated_models=list(evaluated),model_sample_counts=master_profile["counts"],
             meta_training_status=pilot.get("training_status",pilot.get("status")),
             meta_fallback=pilot.get("status")!="READY",
