@@ -10,7 +10,7 @@ NAMES=("Extra Trees","TiRex-2","CatBoost","Chronos-Bolt Tiny","TCN","GRU","Patch
 PARALLEL=NAMES[4:]
 VERSION="HYBRID_META_DEMO_V1"
 SIDES=("BUY","SELL")
-MIN_TRAIN=150
+MIN_TRAIN=200
 RETRAIN=1800
 JOBS=queue.Queue(maxsize=64)
 LOCK=threading.Lock()
@@ -282,7 +282,9 @@ def work(row):
         # The live decision never waits for this window.
         s["pending"]=row
     # Quarantine repeated negative quote evidence; keep observing for re-entry.
-    excluded=excluded_models(eligible_rows,NAMES,all_forecasts)
+    # Never select advisers using independent holdout outcomes.
+    selection_train,selection_validation,_=split_rows(eligible_rows)
+    excluded=excluded_models(selection_train+selection_validation,NAMES,all_forecasts)
     if s["model"] and any(s.get("model_horizons",{}).get(n,3)!=h for n,h in signature.items()):
         s["model"]=None;s["next"]=0.
     if len(eligible_rows)>=MIN_TRAIN and (at>=s["next"] or (s["model"] and s["model"][1]!=excluded and at>=s.get("exclude_retry",0.))):
