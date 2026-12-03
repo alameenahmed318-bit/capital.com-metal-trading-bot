@@ -5,6 +5,7 @@ No network, training, disk I/O or waits on the request/decision thread.
 import hashlib,json,math,os,queue,threading,time,urllib.parse
 from pathlib import Path
 from collections import deque
+from master_evidence_validation import split_rows, metrics, assess, excluded_models, EXTRA_STRESS_ATR
 NAMES=("Extra Trees","TiRex-2","CatBoost","Chronos-Bolt Tiny","TCN","GRU","Patch Transformer")
 PARALLEL=NAMES[4:]
 VERSION="HYBRID_META_DEMO_V1"
@@ -210,8 +211,8 @@ def train(rows,excluded):
     import xgboost as xgb
     import numpy as np
     # Purge the chronological split by the actual outcome time.
-    cut=int(len(rows)*.8);v=rows[cut:];t=[r for r in rows[:cut] if r["end"]<v[0]["at"]]
-    if len(t)<100 or len(v)<30:return None
+    t,v,holdout=split_rows(rows)
+    if len(t)<100 or len(v)<30 or len(holdout)<30:return None, {"passed":False,"reason":"INSUFFICIENT_PURGED_SAMPLES","train":len(t),"validation":len(v),"holdout":len(holdout)}
     x=[];y=[]
     for r in t:
         vec=vector(r,excluded)
@@ -225,8 +226,11 @@ def train(rows,excluded):
     b=NativePredictor()
     pa=[prediction(a,vector(r,excluded)) for r in v];pb=[prediction(b,vector(r,excluded)) for r in v]
     # Both participate; weights are selected on prior validation only.
-    w=max((.25,.5,.75),key=lambda w:sum(score(choose_blend(u,z,w),r["y"]) for u,z,r in zip(pa,pb,v)))
-    return (a,b,w)
+    w=max((.25,.5,.75),key=lambda w:metrics([choose_blend(u,z,w) for u,z in zip(pa,pb)],v)["net_atr"])
+    ph=[choose_blend(prediction(a,vector(r,excluded)),prediction(b,vector(r,excluded)),w) for r in holdout]
+    report=assess(ph,holdout)
+    report.update(train=len(t),validation=len(v),holdout=len(holdout))
+    return ((a,b,w) if report["passed"] else None),report
 def work(row):
     key=row["key"];at=row["at"]
     s=STATE.get(key)
@@ -277,8 +281,8 @@ def work(row):
         # Training only: record the richer causal snapshot at its own quote/time.
         # The live decision never waits for this window.
         s["pending"]=row
-    # The master manages relative influence; no automatic hard retirement.
-    excluded=()
+    # Quarantine repeated negative quote evidence; keep observing for re-entry.
+    excluded=excluded_models(eligible_rows,NAMES,all_forecasts)
     if s["model"] and any(s.get("model_horizons",{}).get(n,3)!=h for n,h in signature.items()):
         s["model"]=None;s["next"]=0.
     if len(eligible_rows)>=MIN_TRAIN and (at>=s["next"] or (s["model"] and s["model"][1]!=excluded and at>=s.get("exclude_retry",0.))):
@@ -288,28 +292,32 @@ def work(row):
             s["next"]=at+300
         else:
             try:
-                fitted=train(eligible_rows,excluded)
+                fitted,validation=train(eligible_rows,excluded)
+                s["validation"]=validation
                 if fitted:
                     s["model"]=(fitted,excluded)
                     s["model_horizons"]=dict(signature)
+                    s.pop("error",None)
+                else:
+                    s["model"]=None
                     s.pop("error",None)
             except Exception as exc:
                 s["error"]=type(exc).__name__;s["next"]=at+600
     m=s["model"]
     if not m or not all_forecasts(row) or m[1]!=excluded:
-        result={"status":"RESOURCE_LIMIT" if s.get("error")=="INSUFFICIENT_MEMORY_HEADROOM" else "BOOTSTRAP","samples":len(eligible_rows),"excluded":list(excluded),"error":s.get("error")}
+        result={"status":"RESOURCE_LIMIT" if s.get("error")=="INSUFFICIENT_MEMORY_HEADROOM" else "NOT_VALIDATED" if s.get("validation") else "BOOTSTRAP","samples":len(eligible_rows),"excluded":list(excluded),"error":s.get("error")}
     else:
         a,b,w=m[0];x=vector(row,excluded)
         if not any(n not in excluded for n in all_forecasts(row)):result={"status":"NO_ADVICE","samples":len(eligible_rows),"excluded":list(excluded)}
         else:
             ca=prediction(a,x);xb=prediction(b,x);p=choose_blend(ca,xb,w)
             side=max(range(2),key=lambda i:p[i])
-            result={"status":"READY","direction":SIDES[side] if p[side]>0 else "WAIT",
+            result={"status":"READY","direction":SIDES[side] if p[side]>EXTRA_STRESS_ATR and p[0]!=p[1] else "WAIT",
                 "predicted_atr":dict(zip(SIDES,p)),"catboost_weight":w,"xgboost_weight":1-w,
                 "samples":len(eligible_rows),"excluded":list(excluded),"advisers":[n for n in all_forecasts(row) if n not in excluded]}
     with LOCK:
         if len(PUBLISHED)>=32 and key not in PUBLISHED:PUBLISHED.pop(next(iter(PUBLISHED)))
-        PUBLISHED[key]={**result,"memory_status":MEMORY_HEALTH.get(key,"LOCAL_ONLY"),"stored_samples":len(rows),"model_profile":profile,"forecast_snapshot":all_forecasts(row),"forecast_horizons":dict(row.get("horizons") or {}),"bar":row["bar"],"at":at,"version":VERSION}
+        PUBLISHED[key]={**result,"validation":s.get("validation"),"memory_status":MEMORY_HEALTH.get(key,"LOCAL_ONLY"),"stored_samples":len(rows),"model_profile":profile,"forecast_snapshot":all_forecasts(row),"forecast_horizons":dict(row.get("horizons") or {}),"bar":row["bar"],"at":at,"version":VERSION}
 def loop():
     while True:
         row=JOBS.get()
