@@ -1,6 +1,6 @@
 import pathlib,sys,unittest
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"marketplace"/"backend"))
-from master_evidence_validation import split_rows,assess,metrics,excluded_models,compatible_exclusions
+from master_evidence_validation import split_rows,assess,metrics,excluded_models,compatible_exclusions,select_policy
 
 def rows(n=200,y=(1.,-1.)):
     return [{"at":i*60,"end":i*60+60,"y":list(y),"pred":{"A":1.,"B":-1.}} for i in range(n)]
@@ -26,6 +26,18 @@ class EvidenceValidationTests(unittest.TestCase):
         p={"excluded":["A","B"],"forecast_horizons":{"A":1,"B":1}}
         self.assertEqual(compatible_exclusions(p,{"A":1}),["A","B"])
         self.assertEqual(compatible_exclusions(p,{"A":3}),["B"])
+    def test_low_predictions_can_be_calibrated_without_lower_cost(self):
+        r=rows(40)
+        p=[[.12,-.12]]*40
+        selected,_=select_policy(p,p,r)
+        self.assertIsNotNone(selected)
+        self.assertLess(selected["cutoff_atr"],.12)
+        self.assertAlmostEqual(selected["net_atr"],28.)
+        self.assertTrue(assess(p,r,cutoff=selected["cutoff_atr"])["passed"])
+    def test_no_policy_when_costs_exceed_returns(self):
+        p=[[.12,-.12]]*40
+        selected,_=select_policy(p,p,rows(40,(.2,-.2)))
+        self.assertIsNone(selected)
     def test_length_mismatch(self):
         with self.assertRaises(ValueError): assess([],rows(1))
 
