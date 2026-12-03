@@ -347,7 +347,8 @@ def submit(row):
     if same:
         result=p
     else:
-        result={"status":"PENDING","excluded":[],"samples":p.get("samples",0),
+        result={"status":"PENDING","excluded":list(p.get("excluded") or ()) if p.get("forecast_horizons")==horizons else [],"samples":p.get("samples",0),
+                "validation":p.get("validation") if p.get("forecast_horizons")==horizons else None,
                 "training_status":p.get("status","PENDING"),
                 "model_profile":(p.get("model_profile") if p.get("forecast_horizons")==horizons else None) or performance_profile([]),
                 "memory_status":p.get("memory_status","LOADING")}
