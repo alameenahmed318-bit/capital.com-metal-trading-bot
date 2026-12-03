@@ -1,0 +1,28 @@
+import pathlib,sys,unittest
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"marketplace"/"backend"))
+from master_evidence_validation import split_rows,assess,metrics,excluded_models
+
+def rows(n=200,y=(1.,-1.)):
+    return [{"at":i*60,"end":i*60+60,"y":list(y),"pred":{"A":1.,"B":-1.}} for i in range(n)]
+
+class EvidenceValidationTests(unittest.TestCase):
+    def test_purged_split(self):
+        t,v,h=split_rows(rows())
+        self.assertLess(max(r["end"] for r in t),v[0]["at"])
+        self.assertLess(max(r["end"] for r in v),h[0]["at"])
+        self.assertEqual(len(h),40)
+    def test_pass_positive_holdout(self):
+        self.assertTrue(assess([[1.,-1.]]*40,rows(40))["passed"])
+    def test_reject_losing_second_half(self):
+        r=rows(20)+rows(20,(-.5,1.))
+        self.assertFalse(assess([[1.,-1.]]*40,r)["passed"])
+    def test_reject_tiny_or_tied_signal(self):
+        self.assertEqual(metrics([[.1,-.1],[1.,1.]],rows(2))["signals"],0)
+    def test_quarantine_recovers(self):
+        r=rows(60)
+        self.assertEqual(excluded_models(r,["A","B"],lambda x:x["pred"]),("B",))
+        self.assertEqual(excluded_models(r+rows(60,(-1.,1.)),["A","B"],lambda x:x["pred"]),("A",))
+    def test_length_mismatch(self):
+        with self.assertRaises(ValueError): assess([],rows(1))
+
+if __name__=="__main__":unittest.main()
