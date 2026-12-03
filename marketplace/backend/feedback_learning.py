@@ -11,6 +11,7 @@ from learning_memory import memory_snapshot, combine_deals
 import adaptive_memory
 import recovery_basket_memory
 from smart_profit_advice import closure_feedback
+from action_cash_evidence import summarize as action_cash_summary
 
 VERSION="FEEDBACK_V1"
 MODELS={"LOCAL_AI":{"qwen2.5:1.5b","deepseek-r1:1.5b"},
@@ -136,6 +137,7 @@ def _refresh(key,request,live_deals):
             "market":market_family(symbol),"updated_at_unix":time.time(),
             "models":model_feedback(rows,symbol),"actions":action_feedback(deals,symbol),
             "profit_closure_feedback":closure_feedback(deals,symbol),
+            "action_cash_evidence":action_cash_summary(deals,symbol,time.time()),
             "adaptive_memory":{"version":adaptive_memory.VERSION,"mode":"SHADOW_ONLY",
                 "model_performance":adaptive_memory.performance_factors(rows,symbol),
                 "action_sides":adaptive_memory.action_side_memory(deals,symbol,action_feedback),
