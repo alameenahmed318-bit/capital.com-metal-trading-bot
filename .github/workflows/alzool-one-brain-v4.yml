@@ -17,6 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.14'
+      - run: python -m pip install numpy==2.4.6 catboost==1.2.10
       - run: python -m py_compile marketplace/backend/one_brain_v4.py marketplace/backend/master_balanced.py
       - run: python tests/test_one_brain_v4.py -v
+        env:
+          ALZOOL_TEST_MODEL_FIT: '1'
