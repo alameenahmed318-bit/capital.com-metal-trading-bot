@@ -8,6 +8,8 @@ No order submission, model activation, or automatic promotion.
 import argparse
 import json
 import math
+import sys
+import time
 from pathlib import Path
 from datetime import datetime, timezone
 import numpy as np
@@ -24,6 +26,9 @@ REPRESENTATIVES=tuple(s for s in STRATEGIES if s["confirmation_id"]==1)
 FEATURE_NAMES=tuple(brain.FEATURES)+("atr_ratio","trend_strength","adx","buy_quality","sell_quality",
     "buy_trap","sell_trap","support_distance","resistance_distance","vwap_distance","volume_ratio",
     "volume_available","hour_sin","hour_cos")+tuple("strategy_"+str(s["id"]) for s in REPRESENTATIVES)+("side","cost_scenario")
+
+def progress(message):
+    print("[AL-ZOOL] "+message,file=sys.stderr,flush=True)
 
 def feature_vector(bars,symbol):
     x,atr=brain.features(bars,symbol,bars[-1]["spread"])
@@ -57,9 +62,19 @@ def build_rows(raw,extra):
         data.sort(key=lambda r:float(r["time"]))
         times=[float(r["time"]) for r in data]
         if len(set(times))!=len(times): raise ValueError("Duplicate bars")
+        # Cache consecutive-bar run lengths once, rather than checking 100
+        # timestamps repeatedly for every feature window and every horizon.
+        run=[1]*len(times)
+        for k in range(1,len(times)):
+            if times[k]-times[k-1]==60: run[k]=run[k-1]+1
+        total=max(1,len(data)-WINDOW-1)
+        started=time.monotonic()
+        progress(f"FEATURES {symbol}: {len(data):,} bars")
         for i in range(WINDOW-1,len(data)-2):
-            if times[i]-times[i-WINDOW+1]!=(WINDOW-1)*60: continue
-            if any(times[j+1]-times[j]!=60 for j in range(i-WINDOW+1,i+1)): continue
+            done=i-WINDOW+1
+            if done%1000==0:
+                progress(f"FEATURES {symbol}: {done:,}/{total:,} ({100*done/total:.1f}%) | elapsed {time.monotonic()-started:.1f}s")
+            if run[i]<WINDOW: continue
             entry=i+1
             try:
                 x,atr=feature_vector(data[i-WINDOW+1:i+1],symbol)
@@ -70,7 +85,7 @@ def build_rows(raw,extra):
             for h in HORIZONS:
                 end=entry+h
                 if end>=len(data): continue
-                if any(times[j+1]-times[j]!=60 for j in range(i,end)): continue
+                if run[end]<end-i+1: continue
                 try:
                     exit_bid=brain.number(data[end]["open"])
                     exit_spread=brain.number(data[end]["spread"])/atr
@@ -80,6 +95,7 @@ def build_rows(raw,extra):
                         "market":brain.market_family(symbol),"x":x,"delta":delta,
                         "buy_cost":entry_spread+extra,"sell_cost":exit_spread+extra})
                 except (ValueError,KeyError,TypeError,OverflowError): continue
+        progress(f"FEATURES {symbol}: DONE | {time.monotonic()-started:.1f}s")
     return {h:sorted(v,key=lambda r:(r["t"],r["symbol"])) for h,v in result.items()}
 
 def matrix(rows,training=False):
@@ -130,17 +146,21 @@ def evaluate(rows,predictions,edge,stress=1.):
 
 def search(raw,extra):
     from catboost import CatBoostRegressor
+    progress("Building closed-candle strategy features and labels")
     cuts=boundaries(raw);rows_by_h=build_rows(raw,extra)
+    progress("Feature preparation complete. Starting five horizon models.")
     candidates=[];models={};tests={}
     for h,rows in rows_by_h.items():
         tr,va,te=split(rows,cuts)
         if any(sum(r["market"]==m for r in part)<n for part,n in ((tr,200),(va,80),(te,80)) for m in brain.MARKETS): continue
+        progress(f"TRAIN {h}m: {len(tr):,} source samples; {len(tr)*4:,} action/cost rows")
         x,y=matrix(tr,True)
         counts={m:sum(r["market"]==m for r in tr) for m in brain.MARKETS}
         weights=np.tile([len(tr)/(2*counts[r["market"]]) for r in tr],4)
         model=CatBoostRegressor(depth=5,iterations=300,learning_rate=.04,
             thread_count=2,random_seed=42,verbose=False,allow_writing_files=False)
-        model.fit(x,y,sample_weight=weights)
+        model.fit(x,y,sample_weight=weights,verbose=50)
+        progress(f"TRAIN {h}m: DONE; evaluating validation")
         del x,y,weights
         models[h]=model;tests[h]=te
         xx,_=matrix(va);pred=model.predict(xx,thread_count=2);n=len(va)
@@ -150,6 +170,7 @@ def search(raw,extra):
             candidates.append({"horizon_minutes":h,"edge":edge,"validation":compact(normal),
                 "double_cost_validation":compact(stress),"eligible":qualifies(normal,stress)})
     if not candidates: raise ValueError("Insufficient data")
+    progress(f"Validation complete: {len(candidates)} policies")
     eligible=[c for c in candidates if c["eligible"]]
     # Avoid ranking zero-trade candidates above actual trading candidates in failure diagnostics.
     traded=[c for c in candidates if all(x["trades"]>0 for x in c["validation"].values())]
@@ -160,7 +181,9 @@ def search(raw,extra):
         "feature_count":len(FEATURE_NAMES),"original_strategy_count":len(REPRESENTATIVES),
         "policies_tested":len(candidates),"best_validation":best,"all_validation":candidates,"test":None}
     if eligible:
-        h=best["horizon_minutes"];te=tests[h];xx,_=matrix(te);p=models[h].predict(xx,thread_count=2);n=len(te)
+        h=best["horizon_minutes"];te=tests[h]
+        progress(f"TEST {h}m: evaluating selected policy on {len(te):,} samples")
+        xx,_=matrix(te);p=models[h].predict(xx,thread_count=2);n=len(te)
         normal=evaluate(te,p[:2*n],best["edge"]);stress=evaluate(te,p[2*n:],best["edge"],2.)
         out.update(test=normal,double_cost_test=stress,status="EXPLORATORY_POSITIVE" if qualifies(normal,stress) else "EXPLORATORY_TEST_REJECTED")
     return out
@@ -174,10 +197,13 @@ def main():
     args=p.parse_args()
     if not 7<=args.days<=90 or not math.isfinite(args.extra_cost_atr) or args.extra_cost_atr<0:
         p.error("Invalid days or cost")
+    progress("Connecting to MT5 (read only)")
     import MetaTrader5 as mt5
     try:
         if not mt5.initialize(): raise RuntimeError("Connect MT5 first")
+        progress(f"Reading {args.days} days of M1 bars: {args.symbols}")
         rows,counts=fetch_rows(mt5,args.symbols,args.days,datetime.now(timezone.utc))
+        progress(f"History loaded: {counts}")
     finally: mt5.shutdown()
     report=search(rows,args.extra_cost_atr);report["bar_counts"]=counts
     path=Path(args.output);path.parent.mkdir(parents=True,exist_ok=True);atomic_json(path,report)
