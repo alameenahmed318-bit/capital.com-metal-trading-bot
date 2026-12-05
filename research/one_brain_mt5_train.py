@@ -50,6 +50,9 @@ def run_once(mt5,args):
     if getattr(args,"magic",None) is not None:
         import one_brain_cash_memory as cash
         atomic_json(root/"cash-memory.json",cash.read_mt5(mt5,args.symbols,args.magic,args.days,datetime.now(timezone.utc)))
+    if getattr(args,"forward_candidate",None):
+        import one_brain_forward as forward
+        atomic_json(root/"forward-report.json",forward.evaluate(rows,args.forward_candidate))
     newest={s:max(r["time"] for r in rows if r["symbol"]==s) for s in args.symbols}
     status=root/"latest-report.json"
     old=json.loads(status.read_text(encoding="utf8")) if status.exists() else {}
@@ -70,6 +73,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbols",nargs=2,required=True)
     parser.add_argument("--days",type=int,default=30)
+    parser.add_argument("--forward-candidate",help="Explicit frozen candidate folder for independent forward research")
     parser.add_argument("--magic",type=int,help="Exact EA magic for optional realized cash history")
     parser.add_argument("--output",required=True)
     parser.add_argument("--extra-cost-atr",type=float,required=True,help="Estimated commission/slippage in ATR units")
