@@ -12,6 +12,8 @@ on:
       - 'tests/test_one_brain_frequency_audit.py'
       - 'research/one_brain_frequency_audit.py'
       - 'research/one_brain_horizon_audit.py'
+      - 'research/one_brain_net_action_audit.py'
+      - 'tests/test_one_brain_net_action_audit.py'
       - 'tests/test_one_brain_horizon_audit.py'
       - 'marketplace/backend/one_brain_forward.py'
       - 'marketplace/backend/one_brain_cash_memory.py'
@@ -50,3 +52,6 @@ jobs:
 
       - run: python -m py_compile research/one_brain_horizon_audit.py
       - run: python tests/test_one_brain_horizon_audit.py -v
+
+      - run: python -m py_compile research/one_brain_net_action_audit.py
+      - run: python tests/test_one_brain_net_action_audit.py -v
