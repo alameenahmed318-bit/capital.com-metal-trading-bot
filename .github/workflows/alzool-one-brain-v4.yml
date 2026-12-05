@@ -9,6 +9,8 @@ on:
       - 'tests/test_one_brain_mt5_train.py'
       - 'tests/test_one_brain_cash_memory.py'
       - 'tests/test_one_brain_forward.py'
+      - 'tests/test_one_brain_frequency_audit.py'
+      - 'research/one_brain_frequency_audit.py'
       - 'marketplace/backend/one_brain_forward.py'
       - 'marketplace/backend/one_brain_cash_memory.py'
       - 'research/one_brain_mt5_train.py'
@@ -40,3 +42,6 @@ jobs:
       - run: python tests/test_one_brain_forward.py -v
         env:
           ALZOOL_TEST_MODEL_FIT: '1'
+
+      - run: python -m py_compile research/one_brain_frequency_audit.py
+      - run: python tests/test_one_brain_frequency_audit.py -v
