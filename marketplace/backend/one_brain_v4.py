@@ -138,6 +138,8 @@ def train(rows, output, extra_cost_atr=.05):
     manifest={"version":VERSION,"features":list(FEATURES),"markets":list(MARKETS),
               "extra_cost_atr":extra_cost_atr,"qualified":qualified,"reports":reports,
               "comparisons":comparisons,
+              "research_end_unix":max(r["end"] for r in te),
+              "broker_symbols":sorted({r["symbol"] for r in tr+va+te}),
               "execution_authorized":False,"metric":"NET_ATR_PROXY_NOT_REALIZED_CASH"}
     if qualified:
         target=Path(output)
