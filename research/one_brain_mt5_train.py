@@ -30,9 +30,15 @@ def fetch_rows(mt5, symbols, days, now):
             t=int(r["time"])
             # Do not include a forming bar or a missing/zero spread quote.
             if t+60>now.timestamp() or int(r["spread"])<=0: continue
-            rows.append({"symbol":symbol,"time":t,
-                         **{k:float(r[k]) for k in ("open","high","low","close")},
-                         "spread":float(r["spread"])*float(info.point)})
+            row={"symbol":symbol,"time":t,
+                 **{k:float(r[k]) for k in ("open","high","low","close")},
+                 "spread":float(r["spread"])*float(info.point)}
+            try:
+                volume=float(r["tick_volume"])
+                if volume>=0 and volume<float("inf"): row["tick_volume"]=volume
+            except (KeyError,ValueError,IndexError,TypeError):
+                pass
+            rows.append(row)
             count+=1
         if count<600: raise RuntimeError("Insufficient closed bars with spread: "+symbol)
         stats[symbol]=count
