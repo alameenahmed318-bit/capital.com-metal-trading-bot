@@ -6,6 +6,8 @@ on:
       - 'marketplace/backend/one_brain_v4.py'
       - 'marketplace/backend/master_balanced.py'
       - 'tests/test_one_brain_v4.py'
+      - 'tests/test_one_brain_mt5_train.py'
+      - 'research/one_brain_mt5_train.py'
       - '.github/workflows/alzool-one-brain-v4.yml'
   workflow_dispatch:
 permissions:
@@ -23,3 +25,6 @@ jobs:
       - run: python tests/test_one_brain_v4.py -v
         env:
           ALZOOL_TEST_MODEL_FIT: '1'
+
+      - run: python -m py_compile research/one_brain_mt5_train.py
+      - run: python tests/test_one_brain_mt5_train.py -v
