@@ -164,6 +164,45 @@ _manifest=None
 _status="NOT_LOADED"
 _started=False
 
+# Isolated in-memory basket tracker; no order authority and no cash guarantee.
+# MT5 floating profit + swap excludes unknown close commission/slippage.
+_peaks={}
+def basket_review(item, forecast, cost, now):
+    symbol=str(item.get("symbol",""))
+    client=str(item.get("client_id",""))
+    positions=item.get("positions") or []
+    base=proposal(forecast,cost,positions,symbol)
+    out={**base,"floating_cash":None,"peak_cash":None,"cash_kind":"PROFIT_PLUS_SWAP_BEFORE_UNKNOWN_EXIT_COST"}
+    if not client or base["action"]=="HOLD_MIXED_EXPOSURE":
+        return out
+    key=(client,symbol)
+    with _lock:
+        if not positions:
+            _peaks.pop(key,None)
+            return out
+        # Reset when basket membership changes; never share peaks across symbols.
+        try:
+            tickets=tuple(sorted(str(p["ticket"]) for p in positions))
+            if len(set(tickets))!=len(tickets): return out
+            cash=sum(number(p["profit"])+number(p["swap"]) for p in positions)
+            old=_peaks.get(key)
+            peak=max(cash,old[1]) if old and old[0]==tickets and 0<=now-old[2]<=120 else cash
+            _peaks[key]=(tickets,peak,now)
+            if len(_peaks)>256:
+                for k in sorted(_peaks,key=lambda k:_peaks[k][2])[:-256]: _peaks.pop(k,None)
+        except (ValueError,KeyError,TypeError,OverflowError):
+            return out
+    side=base["direction"]
+    open_side="BUY" if positions[0]["type"]==0 else "SELL"
+    out.update(floating_cash=cash,peak_cash=peak,peak_giveback_cash=peak-cash)
+    if peak>0 and cash>0 and cash<=.65*peak:
+        out["action"]="PROFIT_PROTECTION_REVIEW"
+    elif side not in ("WAIT",open_side):
+        out["action"]="PROFIT_EXIT_REVIEW" if cash>0 else "LOSS_EXIT_REVIEW"
+    elif side==open_side and len(positions)<2:
+        out["action"]="ADD_ON_REVIEW" if cash>0 else "RECOVERY_COOLING_REVIEW" if cash<0 else "HOLD"
+    return out
+
 def _load(folder):
     global _model,_manifest,_status
     try:
@@ -209,7 +248,7 @@ def shadow_report(d,item,now):
         x,atr=features(candles,item["symbol"],ask-bid)
         pred=number(model.predict([x],thread_count=1)[0])
         cost=(ask-bid)/atr+number(manifest["extra_cost_atr"])
-        return {**out,**proposal(pred,cost,item.get("positions") or [],item["symbol"]),
+        return {**out,**basket_review(item,pred,cost,number(now)),
                 "status":status,"forecast_atr":pred,"cost_atr":cost,"bar_time":bar,
                 "model":"CatBoost","validation":manifest["reports"]}
     except Exception as exc:
