@@ -81,4 +81,27 @@ class OneBrainTests(unittest.TestCase):
             x,_=brain.features(rows[-24:],"BTCUSDm",.01)
             self.assertGreater(float(model.predict([x])[0]),.15)
 
+    def test_basket_profit_protection_and_reset(self):
+        p={"symbol":"BTCUSDm","type":0,"ticket":1,"profit":20,"swap":0}
+        item={"client_id":"test-peak","symbol":"BTCUSDm","positions":[p]}
+        self.assertEqual(brain.basket_review(item,1,.1,100)["action"],"ADD_ON_REVIEW")
+        p["profit"]=12
+        report=brain.basket_review(item,1,.1,101)
+        self.assertEqual(report["action"],"PROFIT_PROTECTION_REVIEW")
+        self.assertEqual(report["peak_cash"],20)
+        self.assertFalse(report["execution_authorized"])
+        item["positions"]=[]
+        brain.basket_review(item,1,.1,102)
+        item["positions"]=[p]
+        self.assertEqual(brain.basket_review(item,1,.1,103)["peak_cash"],12)
+    def test_basket_recovery_and_loss_exit(self):
+        p={"symbol":"XAUUSD","type":1,"ticket":2,"profit":-5,"swap":0}
+        item={"client_id":"test-loss","symbol":"XAUUSD","positions":[p]}
+        self.assertEqual(brain.basket_review(item,-1,.1,100)["action"],"RECOVERY_COOLING_REVIEW")
+        self.assertEqual(brain.basket_review(item,1,.1,101)["action"],"LOSS_EXIT_REVIEW")
+    def test_basket_unknown_cost_data(self):
+        p={"symbol":"XAUUSD","type":1,"ticket":3}
+        item={"client_id":"test-unknown","symbol":"XAUUSD","positions":[p]}
+        self.assertIsNone(brain.basket_review(item,-1,.1,100)["floating_cash"])
+
 if __name__=="__main__": unittest.main()
