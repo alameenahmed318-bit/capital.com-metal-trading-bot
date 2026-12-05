@@ -58,4 +58,27 @@ class OneBrainTests(unittest.TestCase):
         self.assertEqual(r["status"],"DISABLED")
         self.assertFalse(r["execution_authorized"])
 
+    @unittest.skipUnless(os.getenv("ALZOOL_TEST_MODEL_FIT")=="1","optional actual CatBoost fit")
+    def test_model_fit_and_reload(self):
+        import math
+        import tempfile
+        from catboost import CatBoostRegressor
+        rows=[]
+        for symbol,base in (("XAUUSD",2000.),("BTCUSDm",30000.)):
+            price=base
+            for i in range(1500):
+                close=price+.10+.025*math.sin(i/11)
+                rows.append(dict(symbol=symbol,time=60*(i+1),open=price,
+                    high=close+.13,low=price-.13,close=close,spread=.01))
+                price=close
+        with tempfile.TemporaryDirectory() as tmp:
+            target=Path(tmp)/"qualified"
+            m=brain.train(rows,target)
+            self.assertTrue(m["qualified"],m)
+            self.assertFalse(m["execution_authorized"])
+            model=CatBoostRegressor()
+            model.load_model(str(target/"model.cbm"))
+            x,_=brain.features(rows[-24:],"BTCUSDm",.01)
+            self.assertGreater(float(model.predict([x])[0]),.15)
+
 if __name__=="__main__": unittest.main()
