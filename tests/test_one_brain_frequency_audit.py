@@ -10,7 +10,7 @@ def row(t,y=.8,entry=.2,cost=.3):
 
 class AuditTests(unittest.TestCase):
     def test_rejections_and_no_future_cost_in_decision(self):
-        rows=[row(60),row(120),row(180),row(240,cost=2),row(300)]
+        rows=[row(60),row(120),row(180),row(240,cost=2),row(360)]
         r=a.audit(rows,[.1,.25,.5,.5,.6],.1)["BTCUSD"]
         self.assertEqual(r["rejected"],{"inside_cost":1,"extra_edge":1,"overlap":1})
         self.assertEqual(r["trades"],2)
