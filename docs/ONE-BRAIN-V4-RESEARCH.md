@@ -46,3 +46,30 @@ Each candidate now reports a fixed momentum reference and double-cost stress
 on the same held-out timestamps. These are diagnostic comparisons, not
 promotion gates. The shadow report also measures local analysis time; it
 does not include HTTP or broker execution latency.
+
+## Independent forward evaluation
+New candidate manifests store the exact broker symbols and the last timestamp
+used in training or qualification. Once fresh bars arrive, use
+`--forward-candidate "one-brain-research/candidate-..."` with the same symbols.
+The worker writes `forward-report.json`. The complete feature window must be
+strictly later than the last qualification label. The frozen candidate is
+never retrained during this evaluation. Positive forward research requires
+at least 20 non-overlapping proxy trades per market under normal and doubled
+costs, positive mean net ATR under both assumptions, and greater total net
+ATR than a fixed momentum reference. Daily UTC results reset overlap at day
+boundaries and do not sum to the continuous report by design. No automatic
+promotion or order submission occurs.
+
+For a separate Windows checkout (do not overwrite the running project):
+```powershell
+cd C:\Users\fadel\AL-ZOOL-LOCAL
+git fetch origin work/alzool-one-brain-v4-shadow-20261205
+git worktree add --detach "$HOME\AL-ZOOL-V4-TEST" FETCH_HEAD
+cd "$HOME\AL-ZOOL-V4-TEST"
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install MetaTrader5 catboost==1.2.10
+.\.venv\Scripts\python.exe research/one_brain_mt5_train.py --symbols XAUUSD BTCUSDm --days 30 --output one-brain-research --extra-cost-atr 0.1
+```
+The 0.1 ATR extra cost is an illustrative research assumption, not verified
+broker commission. Use the exact symbol names available on your MT5 terminal.
+If the worktree already exists, do not overwrite it; inspect its status first.
