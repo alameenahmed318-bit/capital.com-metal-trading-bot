@@ -1,0 +1,22 @@
+name: AL-ZOOL one-brain shadow checks
+on:
+  push:
+    branches: [work/alzool-one-brain-v4-shadow-20261205]
+    paths:
+      - 'marketplace/backend/one_brain_v4.py'
+      - 'marketplace/backend/master_balanced.py'
+      - 'tests/test_one_brain_v4.py'
+      - '.github/workflows/alzool-one-brain-v4.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m py_compile marketplace/backend/one_brain_v4.py marketplace/backend/master_balanced.py
+      - run: python tests/test_one_brain_v4.py -v
