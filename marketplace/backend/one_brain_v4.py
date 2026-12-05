@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import statistics
 import threading
+import time
 from market_symbols import market_family
 
 VERSION = "ALZOOL_ONE_BRAIN_V4_SHADOW"
@@ -98,17 +99,17 @@ def direction(pred, cost):
     if cost<0: raise ValueError("Negative cost")
     return "BUY" if pred>cost+MIN_EDGE else "SELL" if pred<-(cost+MIN_EDGE) else "WAIT"
 
-def metrics(rows, predictions):
+def metrics(rows, predictions, stress_multiplier=1.):
     result={}
     last={}
     for m in MARKETS:
         pairs=[]
         for r,p in zip(rows,predictions):
             if r["market"]!=m or r["t"]<last.get(r["symbol"],-1): continue
-            side=direction(p,r["entry_cost"])
+            side=direction(p,r["entry_cost"]*stress_multiplier)
             if side=="WAIT": continue
             last[r["symbol"]]=r["end"]
-            pairs.append((r["y"] if side=="BUY" else -r["y"])-r["cost"])
+            pairs.append((r["y"] if side=="BUY" else -r["y"])-r["cost"]*stress_multiplier)
         result[m]={"samples":sum(r["market"]==m for r in rows),"trades":len(pairs),
                    "mean_net_atr_proxy":sum(pairs)/len(pairs) if pairs else 0.,
                    "win_rate_proxy":sum(x>0 for x in pairs)/len(pairs) if pairs else 0.}
@@ -124,12 +125,19 @@ def train(rows, output, extra_cost_atr=.05):
     model=CatBoostRegressor(iterations=180,depth=5,learning_rate=.04,
                             thread_count=1,random_seed=42,verbose=False,allow_writing_files=False)
     model.fit([r["x"] for r in tr],[r["y"] for r in tr])
-    reports={name:metrics(s,model.predict([r["x"] for r in s],thread_count=1))
-             for name,s in (("validation",va),("test",te))}
+    reports={}; comparisons={}
+    for name,s in (("validation",va),("test",te)):
+        predictions=model.predict([r["x"] for r in s],thread_count=1)
+        reports[name]=metrics(s,predictions)
+        # Fixed reference: extrapolate the last 3-minute ATR return.
+        # Same timestamps, cost assumptions and non-overlapping trade policy.
+        comparisons[name]={"momentum_baseline":metrics(s,[r["x"][2] for r in s]),
+                           "double_cost_stress":metrics(s,predictions,2.)}
     qualified=all(v["trades"]>=20 and v["mean_net_atr_proxy"]>0
                   for report in reports.values() for v in report.values())
     manifest={"version":VERSION,"features":list(FEATURES),"markets":list(MARKETS),
               "extra_cost_atr":extra_cost_atr,"qualified":qualified,"reports":reports,
+              "comparisons":comparisons,
               "execution_authorized":False,"metric":"NET_ATR_PROXY_NOT_REALIZED_CASH"}
     if qualified:
         target=Path(output)
@@ -234,6 +242,7 @@ def shadow_report(d,item,now):
             threading.Thread(target=_load,args=(folder,),daemon=True).start()
         model,manifest,status=_model,_manifest,_status
     if model is None: return {**out,"status":status}
+    started=time.perf_counter()
     try:
         if str(item.get("timeframe","")).upper().replace("PERIOD_","")!="M1":
             raise ValueError("M1 only")
@@ -250,7 +259,8 @@ def shadow_report(d,item,now):
         cost=(ask-bid)/atr+number(manifest["extra_cost_atr"])
         return {**out,**basket_review(item,pred,cost,number(now)),
                 "status":status,"forecast_atr":pred,"cost_atr":cost,"bar_time":bar,
-                "model":"CatBoost","validation":manifest["reports"]}
+                "model":"CatBoost","validation":manifest["reports"],
+                "local_analysis_ms":round((time.perf_counter()-started)*1000,3)}
     except Exception as exc:
         return {**out,"status":"INPUT_ERROR:"+type(exc).__name__}
 
