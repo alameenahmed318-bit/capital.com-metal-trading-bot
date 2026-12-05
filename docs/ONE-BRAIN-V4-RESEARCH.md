@@ -29,3 +29,20 @@ resets with basket membership changes, long observation gaps or restart.
 A 35% giveback of positive floating profit is an experimental review trigger,
 not a live stop. Floating cash excludes unknown exit commissions and slippage.
 No realized-deal learning or actual execution integration has been qualified.
+
+## Observed realized cash memory
+Supply `--magic` with the actual EA Magic Number to also write
+`one-brain-research/cash-memory.json`. The worker reads historical position
+fills, includes profit, commission, swap and fee, and excludes incomplete,
+reversed, ambiguous, currently open, and other-EA positions. Position totals
+are assigned to their final close date (UTC); they are not daily deal-ledger
+cash flow. Account currency is preserved (including cent accounts). A day
+with zero complete positions is not proof that no trades occurred.
+The account's existing policy generated these fills, not V4. Action profiles
+are observational, not causal and do not change model weights or authorize
+orders. Actual V4 trade-outcome training remains unqualified.
+
+Each candidate now reports a fixed momentum reference and double-cost stress
+on the same held-out timestamps. These are diagnostic comparisons, not
+promotion gates. The shadow report also measures local analysis time; it
+does not include HTTP or broker execution latency.
