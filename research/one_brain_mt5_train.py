@@ -47,6 +47,9 @@ def run_once(mt5,args):
     root=Path(args.output)
     root.mkdir(parents=True,exist_ok=True)
     rows,counts=fetch_rows(mt5,args.symbols,args.days,datetime.now(timezone.utc))
+    if getattr(args,"magic",None) is not None:
+        import one_brain_cash_memory as cash
+        atomic_json(root/"cash-memory.json",cash.read_mt5(mt5,args.symbols,args.magic,args.days,datetime.now(timezone.utc)))
     newest={s:max(r["time"] for r in rows if r["symbol"]==s) for s in args.symbols}
     status=root/"latest-report.json"
     old=json.loads(status.read_text(encoding="utf8")) if status.exists() else {}
@@ -67,12 +70,13 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbols",nargs=2,required=True)
     parser.add_argument("--days",type=int,default=30)
+    parser.add_argument("--magic",type=int,help="Exact EA magic for optional realized cash history")
     parser.add_argument("--output",required=True)
     parser.add_argument("--extra-cost-atr",type=float,required=True,help="Estimated commission/slippage in ATR units")
     parser.add_argument("--repeat-minutes",type=int,default=0)
     parser.add_argument("--min-new-minutes",type=int,default=1440)
     args=parser.parse_args()
-    if not 7<=args.days<=90 or args.repeat_minutes<0 or args.min_new_minutes<60 or args.extra_cost_atr<0:
+    if not 7<=args.days<=90 or args.repeat_minutes<0 or args.min_new_minutes<60 or args.extra_cost_atr<0 or (args.magic is not None and args.magic<=0):
         parser.error("Invalid training interval/cost")
     import MetaTrader5 as mt5
     while True:
