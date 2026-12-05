@@ -73,14 +73,14 @@ def examples(rows, extra_cost_atr=0.05):
             try:
                 a,b = data[i],data[i+HORIZON]
                 t,end = number(a["time"]),number(b["time"])
-                if end-t != 60*HORIZON: continue
+                if any(number(data[j+1]["time"])-number(data[j]["time"])!=60 for j in range(i,i+HORIZON)): continue
                 x,atr = features(data[i-WINDOW+1:i+1],symbol,a["spread"])
                 future_spread = number(b["spread"])
                 if future_spread < 0: continue
                 y = (number(b["close"])-number(a["close"]))/atr
                 cost = max(number(a["spread"]),future_spread)/atr+extra_cost_atr
                 out.append({"t":t,"end":end,"symbol":symbol,"market":market_family(symbol),
-                            "x":x,"y":y,"cost":cost})
+                            "x":x,"y":y,"cost":cost,"entry_cost":number(a["spread"])/atr+extra_cost_atr})
             except (ValueError, KeyError, TypeError, OverflowError): continue
     return sorted(out,key=lambda r:(r["t"],r["symbol"]))
 
@@ -105,7 +105,7 @@ def metrics(rows, predictions):
         pairs=[]
         for r,p in zip(rows,predictions):
             if r["market"]!=m or r["t"]<last.get(r["symbol"],-1): continue
-            side=direction(p,r["cost"])
+            side=direction(p,r["entry_cost"])
             if side=="WAIT": continue
             last[r["symbol"]]=r["end"]
             pairs.append((r["y"] if side=="BUY" else -r["y"])-r["cost"])
