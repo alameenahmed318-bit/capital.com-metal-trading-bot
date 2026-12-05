@@ -8,6 +8,8 @@ on:
       - 'tests/test_one_brain_v4.py'
       - 'tests/test_one_brain_mt5_train.py'
       - 'tests/test_one_brain_cash_memory.py'
+      - 'tests/test_one_brain_forward.py'
+      - 'marketplace/backend/one_brain_forward.py'
       - 'marketplace/backend/one_brain_cash_memory.py'
       - 'research/one_brain_mt5_train.py'
       - '.github/workflows/alzool-one-brain-v4.yml'
@@ -33,3 +35,8 @@ jobs:
 
       - run: python -m py_compile marketplace/backend/one_brain_cash_memory.py
       - run: python tests/test_one_brain_cash_memory.py -v
+
+      - run: python -m py_compile marketplace/backend/one_brain_forward.py
+      - run: python tests/test_one_brain_forward.py -v
+        env:
+          ALZOOL_TEST_MODEL_FIT: '1'
