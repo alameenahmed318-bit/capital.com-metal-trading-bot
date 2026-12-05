@@ -240,6 +240,13 @@ def select_demo(d,item,settings,now):
     else:
         out.update(decision="WAIT",confidence=0.,strategy_id=0,combination_id=0,strategy_name="",
                    reason_ar="MASTER AI FIRST: "+trial["reason"])
+    # One-brain research is isolated: never modify signal, strategy, or execution gates.
+    try:
+        import one_brain_v4
+        shadow=one_brain_v4.shadow_report(d,item,now)
+        out["master"]["one_brain_v4"]=shadow
+    except Exception:
+        out["master"]["one_brain_v4"]={"mode":"SHADOW_ONLY","execution_authorized":False,"status":"REPORT_ERROR"}
     return out
 
 
