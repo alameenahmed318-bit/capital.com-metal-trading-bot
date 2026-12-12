@@ -2524,9 +2524,6 @@ class Handler(SimpleHTTPRequestHandler):
                         "error":"رمز الشارت لا يطابق مسار التداول "+ENGINE_MARKET})
                 account=data.get("account") or {}
                 if not isinstance(account,dict): return self.send_json(400,{"error":"بيانات الطرفية غير صحيحة"})
-                if ENGINE_MARKET=="FXVOL20" and account.get("trade_mode")!="DEMO":
-                    CONNECTIONS.pop(client_id,None)
-                    return self.send_json(409,{"accepted":False,"error":"FX Vol 20 pilot requires a demo account"})
                 safe={"login":str(account.get("login",""))[:40],"server":str(account.get("server",""))[:100],
                       "company":str(account.get("company",""))[:100],"currency":str(account.get("currency",""))[:12],
                       "leverage":int(finite_number(account.get("leverage",0))),

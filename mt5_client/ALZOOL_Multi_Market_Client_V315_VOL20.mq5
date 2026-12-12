@@ -1869,12 +1869,6 @@ bool SendLiveSnapshot()
 
 int OnInit()
 {
-   string azVolSymbol=_Symbol; StringToUpper(azVolSymbol);
-   if(azVolSymbol=="FX VOL 20" && AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
-   {
-      Print("FX Vol 20 pilot: DEMO account required");
-      return INIT_FAILED;
-   }
    if(!IsSupportedMarketSymbol(_Symbol) || _Period!=PERIOD_M1)
    {
       Print("AL-ZOOL: use supported XAUUSD, BTCUSD or FX Vol 20 M1 chart.");
