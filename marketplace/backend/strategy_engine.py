@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 import random
 import os
+from market_symbols import market_family
 
 FAMILIES=[
 ("EMA Trend","trend"),("RSI Momentum","rsi"),("MACD Momentum","macd"),
@@ -374,7 +375,7 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
     weights=weights or {}; combination_weights=combination_weights or {}; mtf_bias=mtf_bias or {}; context=analyze_market_context(rates)
     # Experimental replacements are opt-in. No change to the real account or
     # live decisions unless the operator explicitly turns on V2.
-    selected_market="BTCUSD" if str(market_symbol).upper().startswith("BTCUSD") else "XAUUSD" if str(market_symbol).upper().startswith("XAUUSD") else ""
+    selected_market=market_family(market_symbol) or ""
     replacements=(replacement_candidates or os.getenv("ALZOOL_REPLACEMENTS_V2","0")=="1")
     catalog=(_REPLACEMENT_CATALOGS_V3.get(selected_market) if replacement_candidates=="V3" else
              _REPLACEMENT_CATALOGS.get(selected_market) if replacements else None)
@@ -383,8 +384,8 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
     combo_names=catalog["combo_names"] if catalog else _COMBO_NAMES
     combo_independence=catalog["independence"] if catalog else _COMBO_INDEPENDENT_BASE
     # The same rules are reusable, but profile tuning is per market.
-    adaptive=(adaptive_bitcoin_parameters(rates,context) if
-              str(market_symbol or "").upper().startswith("BTCUSD") else
+    adaptive=(adaptive_bitcoin_parameters(rates,context) if selected_market=="BTCUSD" else
+              {"rsi_period":14,"ema_fast":10,"ema_slow":26,"atr_ratio":context.get("atr_ratio",1.0),"regime":context.get("regime","غير محدد"),"mode":"FX Vol 20: unvalidated neutral demo profile","market":"FXVOL20"} if selected_market=="FXVOL20" else
               adaptive_gold_parameters(rates,context))
     # The last bar is already closed. Its body and close location are soft
     # evidence, never an additional entry veto or a waiting condition.

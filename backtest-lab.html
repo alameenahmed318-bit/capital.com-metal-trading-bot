@@ -76,7 +76,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="/owner-strategy-loader.js?v=role-owner-20261115"></script>
 <script>
 const $=id=>document.getElementById(id);let accessToken=null,running=false,historyMeta=null,metaGeneration=0,runAbort=null;
-const markets=["BTCUSD","XAUUSD"];
+const markets=["BTCUSD","XAUUSD",...(window.ALZOOL_VOL20_ENABLED?["FXVOL20"]:[])];
+if(markets.includes("FXVOL20")) $("backtestMarket").add(new Option("FX Vol 20","FXVOL20"));
 let initialMarket=new URLSearchParams(location.search).get("market")||window.ALZOOL_MARKET_VIEW?.()||"BTCUSD";
 $("backtestMarket").value=markets.includes(initialMarket)?initialMarket:"BTCUSD";
 function marketPath(market,path){if(!markets.includes(market))throw Error("سوق غير صالح");return "/market/"+market+path;}

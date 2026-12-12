@@ -1,3 +1,4 @@
+from market_symbols import market_symbol_prefix
 """Owner-only arena persistence. Research reports never authorize trading."""
 import math, re, urllib.parse, hashlib, json
 from datetime import datetime,timezone
@@ -23,7 +24,7 @@ def query(sb,uid,market,params):
     if not cid:
         best=None
         for c in owned:
-            rows=archive_read(sb,"/rest/v1/alzool_engine_market_candles?client_id=eq."+enc(c)+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market+"*&select=symbol,candle_time&order=candle_time.desc&limit=1",60)
+            rows=archive_read(sb,"/rest/v1/alzool_engine_market_candles?client_id=eq."+enc(c)+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market_symbol_prefix(market)+"*&select=symbol,candle_time&order=candle_time.desc&limit=1",60)
             if rows and (best is None or rows[0]["candle_time"]>best[0]):best=(rows[0]["candle_time"],c,rows[0]["symbol"])
         if best is None:return {"rows":[],"next_cursor":None}
         _,cid,sym=best

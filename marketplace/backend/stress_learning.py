@@ -8,7 +8,7 @@ import hashlib,json,math,time,urllib.parse
 from datetime import datetime,timezone
 from strategy_engine import evaluate_market
 from btc_adaptive_learning import REGIMES,effective_weights,_add,number,_candle
-from market_symbols import market_family
+from market_symbols import market_family, enabled_markets, market_symbol_prefix
 
 VERSION="STRESS_WALK_FORWARD_V1"
 SCENARIOS={"observed":"Actual recorded spread",
@@ -166,7 +166,7 @@ def load_archive(db,uid,market):
                "&revoked=eq.false&select=client_id&limit=1",admin=True)
     if not isinstance(clients,list) or not clients:return None,None,[]
     cid=str(clients[0]["client_id"])
-    path="/rest/v1/alzool_engine_market_candles?client_id=eq."+_encode(cid)+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market+"*"
+    path="/rest/v1/alzool_engine_market_candles?client_id=eq."+_encode(cid)+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market_symbol_prefix(market)+"*"
     latest=db("GET",path+"&select=symbol&order=candle_time.desc&limit=1",admin=True)
     if not latest:return cid,None,[]
     symbol=latest[0]["symbol"]

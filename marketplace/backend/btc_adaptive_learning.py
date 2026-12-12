@@ -12,7 +12,7 @@ import time
 import hashlib
 import urllib.parse
 from datetime import datetime, timezone
-from market_symbols import market_family, same_market_symbol
+from market_symbols import market_family, same_market_symbol, enabled_markets
 from strategy_engine import evaluate_market, analyze_market_context
 
 VERSION="BTC_SERVER_REPLAY_V1"
@@ -37,7 +37,7 @@ def timeframe_key(tf):
     return tf if tf.startswith("PERIOD_") else "PERIOD_"+tf
 
 def key_for(client,symbol,tf):
-    if market_family(symbol) not in (("BTCUSD","XAUUSD") if os.getenv("ALZOOL_MULTI_MARKET","0")=="1" else ("BTCUSD",)) or timeframe_key(tf)!="PERIOD_M1":
+    if market_family(symbol) not in (enabled_markets() if os.getenv("ALZOOL_MULTI_MARKET","0")=="1" else ("BTCUSD",)) or timeframe_key(tf)!="PERIOD_M1":
         return None
     return str(client),str(symbol),timeframe_key(tf)
 

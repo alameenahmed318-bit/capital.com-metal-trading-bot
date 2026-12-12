@@ -20,6 +20,7 @@ from multi_market_switch import MarketSwitch, Terminal, MARKETS
 
 ROOT=Path(__file__).resolve().parents[2]
 WORKER_PORTS={"BTCUSD":10001,"XAUUSD":10002}
+if "FXVOL20" in MARKETS: WORKER_PORTS["FXVOL20"]=10003
 SWITCH=MarketSwitch()
 PERMIT_LOCK=threading.RLock()
 OWNER_TERMINALS={}
@@ -162,7 +163,7 @@ class Gateway(BaseHTTPRequestHandler):
             if bare=="/api/multi-market/owner-state":
                 return self._send(json_response(404,{"error":"not_found"}))
             if bare=="/multi-market-ui.js" and self.command=="GET":
-                return self._send((200,"application/javascript; charset=utf-8",(ROOT/"multi-market-ui.js").read_bytes()))
+                return self._send((200,"application/javascript; charset=utf-8",("window.ALZOOL_VOL20_ENABLED="+str("FXVOL20" in MARKETS).lower()+";\n").encode()+(ROOT/"multi-market-ui.js").read_bytes()))
             if bare.startswith(("/v1/terminal-decision/","/v1/terminal-actions/","/v1/terminal-action-claim/")):
                 return self._send(permit_request(market,path,self.command,body,headers))
             response=request(market,path,self.command,body,headers)
@@ -191,7 +192,7 @@ def run():
             public=os.getenv("PUBLIC_ENGINE_URL","").rstrip("/")
             env={**os.environ,"ALZOOL_MULTI_MARKET":"1","ALZOOL_ENGINE_MARKET":market,
                 "ALZOOL_BIND_HOST":"127.0.0.1","PORT":str(port),
-                "PUBLIC_ENGINE_URL":public+("/market/XAUUSD" if market=="XAUUSD" else "")}
+                "PUBLIC_ENGINE_URL":public+("/market/"+market if market!="BTCUSD" else "")}
             # Import only after setting the worker lane. Normal single-market
             # app startup tests are run by CI before pilot deployment.
             children.append(subprocess.Popen([sys.executable,"-c",

@@ -5,11 +5,11 @@ No dependency on LLMs, no order authority, no live risk/settings writes.
 import bisect,math,json,time,os,tempfile,urllib.parse,hashlib
 from datetime import datetime,timezone
 from pathlib import Path
-from market_symbols import market_family
+from market_symbols import market_family, enabled_markets, market_symbol_prefix
 from strategy_research import _candle
 
 VERSION="SPECIALIST_GBDT_V1"
-MARKETS=("XAUUSD","BTCUSD")
+MARKETS=enabled_markets()
 REPORT=Path(tempfile.gettempdir())/"alzool-specialist-v1.json"
 LOOKBACK=60
 HORIZON=3
@@ -129,7 +129,7 @@ def load(sb,uid,market):
         "&market=eq."+market+"&revoked=eq.false&select=client_id&limit=30",admin=True)
     chosen=None
     for row in ids or []:
-        cid=str(row["client_id"]);q="/rest/v1/alzool_engine_market_candles?client_id=eq."+urllib.parse.quote(cid,safe="")+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market+"*"
+        cid=str(row["client_id"]);q="/rest/v1/alzool_engine_market_candles?client_id=eq."+urllib.parse.quote(cid,safe="")+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market_symbol_prefix(market)+"*"
         last=sb("GET",q+"&select=symbol,candle_time&order=candle_time.desc&limit=1",admin=True)
         if last and market_family(last[0]["symbol"])==market and (chosen is None or last[0]["candle_time"]>chosen[0]):
             chosen=(last[0]["candle_time"],cid,last[0]["symbol"],q)

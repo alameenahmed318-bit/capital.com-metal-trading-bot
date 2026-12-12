@@ -10,9 +10,9 @@ from math import isfinite
 from threading import RLock
 import time
 
-from market_symbols import market_family
+from market_symbols import market_family, enabled_markets
 
-MARKETS=("XAUUSD","BTCUSD")
+MARKETS=enabled_markets()
 MAX_TELEMETRY_AGE=30.0
 ENTRY_AUTH_TTL=15.0
 
@@ -70,8 +70,8 @@ class MarketSwitch:
             self._terminals[terminal.market]=terminal
 
     def _distinct_accounts(self):
-        a,b=(self._terminals.get(m) for m in MARKETS)
-        return not(a and b and all(a.account) and a.account==b.account)
+        accounts=[t.account for t in self._terminals.values() if all(t.account)]
+        return len(accounts)==len(set(accounts))
 
     def _ready(self,market,now):
         t=self._terminals.get(market)

@@ -3,7 +3,7 @@ import hashlib, hmac, json, math, os, re, secrets, threading, time, urllib.parse
 from datetime import datetime, timezone, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from market_symbols import supported_market_symbol, same_market_symbol, market_family
+from market_symbols import supported_market_symbol, same_market_symbol, market_family, enabled_markets, market_symbol_prefix, broker_market_symbol
 from strategy_engine import evaluate_market, analyze_market_context, STRATEGIES, COMBINATIONS
 from btc_adaptive_learning import snapshot as btc_learning_snapshot, effective_weights as btc_learning_weights
 from decision_guard import evaluate_entry_gate, retain_current_local_ai_advice, build_qwen_vote_event, build_council_event, closed_bar_execution_fresh, entry_council_mode
@@ -53,9 +53,9 @@ LOCAL_AI_REQUIRED=os.getenv("LOCAL_AI_REQUIRED","false").strip().lower() in ("1"
 # original Render service and original Supabase project.
 DUAL_MARKET_MODE=os.getenv("ALZOOL_MULTI_MARKET","0")=="1"
 ENGINE_MARKET=os.getenv("ALZOOL_ENGINE_MARKET","BTCUSD") if DUAL_MARKET_MODE else "BTCUSD"
-if ENGINE_MARKET not in ("BTCUSD","XAUUSD"):
+if ENGINE_MARKET not in enabled_markets():
     raise RuntimeError("Unsupported market worker")
-PAIRING_HASH_FIELD="alzool_owner_mt5_hash" if ENGINE_MARKET=="BTCUSD" else "alzool_owner_gold_mt5_hash"
+PAIRING_HASH_FIELD={"BTCUSD":"alzool_owner_mt5_hash","XAUUSD":"alzool_owner_gold_mt5_hash","FXVOL20":"alzool_owner_vol20_mt5_hash"}[ENGINE_MARKET]
 EXPECTED_BTC_DB_HOST="egtofwardrkkzflniikp.supabase.co"
 def btc_market(symbol):
     return supported_market_symbol(symbol) and market_family(symbol)==ENGINE_MARKET
@@ -112,7 +112,7 @@ def sb(method,path,payload=None,bearer=None,admin=False,prefer=None):
             elif method=="POST":
                 if not isinstance(payload,dict):raise ValueError("Market-scoped identity required")
                 payload={**payload,"market":ENGINE_MARKET}
-        if ENGINE_MARKET=="XAUUSD":
+        if ENGINE_MARKET!="BTCUSD":
             path=path.replace("/rest/v1/alzool_btc_trade_settings","/rest/v1/alzool_engine_trade_settings")
     if not SUPABASE_URL: raise RuntimeError("SUPABASE_URL is not configured")
     if not btc_database_ready():
@@ -252,7 +252,7 @@ def issue_owner_pairing(user):
        {"app_metadata":metadata},admin=True)
     LICENSE_CACHE.pop("owner",None)
     identity=license_for_user(uid)
-    if not identity and DUAL_MARKET_MODE and ENGINE_MARKET=="XAUUSD":
+    if not identity and DUAL_MARKET_MODE and ENGINE_MARKET!="BTCUSD":
         issue_license(uid)
         identity=license_for_user(uid)
     if not identity: raise ValueError("معرّف التخزين الخاص بالمالك غير موجود")
@@ -531,10 +531,10 @@ def learning_archive_symbol(client_id,current_symbol=None):
     """Exact broker symbol; reports never substitute BTCUSD for BTCUSDm."""
     if btc_market(current_symbol):return current_symbol
     rows=sb("GET","/rest/v1/alzool_engine_market_candles?client_id=eq."+
-        urllib.parse.quote(client_id,safe="")+"&symbol=ilike."+ENGINE_MARKET+
+        urllib.parse.quote(client_id,safe="")+"&symbol=ilike."+market_symbol_prefix(ENGINE_MARKET)+
         "*&timeframe=eq.PERIOD_M1&select=symbol&order=candle_time.desc&limit=1",admin=True)
     symbol=rows[0].get("symbol") if isinstance(rows,list) and rows else None
-    return symbol if btc_market(symbol) else ENGINE_MARKET
+    return symbol if btc_market(symbol) else broker_market_symbol(ENGINE_MARKET)
 
 def live_learning_profile(deals, symbol="XAUUSD"):
     """Build outcome-based weights only from closed positions on this market symbol."""
@@ -1038,7 +1038,7 @@ class Handler(SimpleHTTPRequestHandler):
                 requested_limit=int(finite_number((params.get("limit") or ["5000"])[0],5000))
                 row_limit=max(100,min(10000,requested_limit))
                 meta_query=("/rest/v1/alzool_engine_market_candles?client_id=eq."+urllib.parse.quote(client_id,safe="")+
-                    "&symbol=ilike."+ENGINE_MARKET+"*&select=symbol,timeframe&order=uploaded_at.desc,candle_time.desc,symbol.asc,timeframe.asc")
+                    "&symbol=ilike."+market_symbol_prefix(ENGINE_MARKET)+"*&select=symbol,timeframe&order=uploaded_at.desc,candle_time.desc,symbol.asc,timeframe.asc")
                 meta_rows=[]; meta_offset=0
                 while len(meta_rows)<10000:
                     meta_page=sb("GET",meta_query+"&limit=1000&offset="+str(meta_offset),admin=True)
@@ -1103,7 +1103,7 @@ class Handler(SimpleHTTPRequestHandler):
                 params=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 limit=max(1,min(100,int(finite_number((params.get("limit") or ["30"])[0],30))))
                 rows=sb("GET","/rest/v1/alzool_engine_learning_runs?client_id=eq."+urllib.parse.quote(client_id,safe="")+
-                    "&symbol=ilike."+ENGINE_MARKET+"*&select=id,run_key,symbol,timeframe,period_days,candle_count,test_points,validation_points,lot_size,commission_per_lot,slippage_points,account_currency,summary,strategy_results,combination_results,diagnostics,created_at"+
+                    "&symbol=ilike."+market_symbol_prefix(ENGINE_MARKET)+"*&select=id,run_key,symbol,timeframe,period_days,candle_count,test_points,validation_points,lot_size,commission_per_lot,slippage_points,account_currency,summary,strategy_results,combination_results,diagnostics,created_at"+
                     "&order=created_at.desc&limit="+str(limit),admin=True)
                 current=CONNECTIONS.get(client_id) or {}
                 current_symbol=learning_archive_symbol(client_id,current.get("symbol"))
@@ -1982,7 +1982,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not item or (datetime.now(timezone.utc)-item["received_at"]).total_seconds()>30:
                     return self.send_json(409,{"error":"لا توجد بيانات MT5 حديثة"})
                 decision=item.get("strategy_decision") or {}
-                if DUAL_MARKET_MODE and (ENGINE_MARKET=="XAUUSD" or data.get("symbol")) and not same_market_symbol(data.get("symbol"),item.get("symbol")):
+                if DUAL_MARKET_MODE and (ENGINE_MARKET!="BTCUSD" or data.get("symbol")) and not same_market_symbol(data.get("symbol"),item.get("symbol")):
                     return self.send_json(409,{"error":"تصويت النموذج لا يطابق رمز السوق الحالي"})
                 bar_time=int(finite_number(data.get("bar_time",0)))
                 direction=str(data.get("direction","WAIT")).upper()
@@ -2524,6 +2524,9 @@ class Handler(SimpleHTTPRequestHandler):
                         "error":"رمز الشارت لا يطابق مسار التداول "+ENGINE_MARKET})
                 account=data.get("account") or {}
                 if not isinstance(account,dict): return self.send_json(400,{"error":"بيانات الطرفية غير صحيحة"})
+                if ENGINE_MARKET=="FXVOL20" and account.get("trade_mode")!="DEMO":
+                    CONNECTIONS.pop(client_id,None)
+                    return self.send_json(409,{"accepted":False,"error":"FX Vol 20 pilot requires a demo account"})
                 safe={"login":str(account.get("login",""))[:40],"server":str(account.get("server",""))[:100],
                       "company":str(account.get("company",""))[:100],"currency":str(account.get("currency",""))[:12],
                       "leverage":int(finite_number(account.get("leverage",0))),

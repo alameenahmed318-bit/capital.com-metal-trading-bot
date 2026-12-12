@@ -7,11 +7,11 @@ following minute, after its observed spread. This is NOT a trade backtest.
 import json,math,os,tempfile,time,urllib.parse
 from pathlib import Path
 from datetime import datetime,timezone
-from market_symbols import market_family
+from market_symbols import market_family, enabled_markets, market_symbol_prefix
 from strategy_engine import evaluate_market
 
 REPORT=Path(tempfile.gettempdir())/"alzool-strategy-comparison-v2.json"
-MARKETS=("XAUUSD","BTCUSD")
+MARKETS=enabled_markets()
 MAX_SAMPLES=160
 
 def _num(value):
@@ -78,7 +78,7 @@ def load_history(sb,uid,market):
     clients=sb("GET","/rest/v1/alzool_engine_clients?user_id=eq."+urllib.parse.quote(uid,safe="")+
         "&market=eq."+market+"&revoked=eq.false&select=client_id&limit=1",admin=True)
     if not clients:return []
-    base="/rest/v1/alzool_engine_market_candles?client_id=eq."+urllib.parse.quote(str(clients[0]["client_id"]),safe="")+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market+"*"
+    base="/rest/v1/alzool_engine_market_candles?client_id=eq."+urllib.parse.quote(str(clients[0]["client_id"]),safe="")+"&timeframe=eq.PERIOD_M1&symbol=ilike."+market_symbol_prefix(market)+"*"
     latest=sb("GET",base+"&select=symbol&order=candle_time.desc&limit=1",admin=True)
     if not latest or market_family(latest[0]["symbol"])!=market:return []
     rows=sb("GET",base+"&symbol=eq."+urllib.parse.quote(latest[0]["symbol"],safe="")+

@@ -2,15 +2,15 @@
    Only the authenticated gateway may authorize a market selection. */
 (()=>{
 "use strict";
-const allowed=["BTCUSD","XAUUSD"],names={BTCUSD:"البيتكوين",XAUUSD:"الذهب"};
+const allowed=["BTCUSD","XAUUSD",...(window.ALZOOL_VOL20_ENABLED?["FXVOL20"]:[])],names={BTCUSD:"البيتكوين",XAUUSD:"الذهب",FXVOL20:"FX Vol 20"};
 const originalFetch=window.fetch.bind(window);
 let viewed="BTCUSD",token="",switchBusy=false;
 try{const saved=sessionStorage.getItem("alzool_market");if(allowed.includes(saved))viewed=saved}catch{}
 function scoped(path){
  const url=new URL(path,location.origin);
- if(url.origin!==location.origin||viewed!=="XAUUSD"||url.pathname.startsWith("/market/")||
+ if(url.origin!==location.origin||viewed==="BTCUSD"||url.pathname.startsWith("/market/")||
     url.pathname.startsWith("/api/multi-market/"))return path;
- if(url.pathname.startsWith("/api/")||url.pathname==="/strategy-engine.js")return "/market/XAUUSD"+url.pathname+url.search;
+ if(url.pathname.startsWith("/api/")||url.pathname==="/strategy-engine.js")return "/market/"+viewed+url.pathname+url.search;
  return path;
 }
 window.fetch=function(input,init){
@@ -76,6 +76,11 @@ async function choose(market){
 function updateChrome(){
  document.documentElement.dataset.market=viewed;
  const page=location.pathname;
+ if(viewed==="FXVOL20"){
+  document.title=document.title.replace(/BTCUSD|BTC|BITCOIN|XAUUSD|GOLD/gi,"FX Vol 20");
+  for(const el of document.querySelectorAll(".ss-meta b,.ss-meta span,.ss-menu-footer,.ss-foot span,.ss-menu a span,.ss-hero-right .ss-account span,.eyebrow,.chart-foot"))if(!el.children.length)el.textContent=el.textContent.replace(/البيتكوين|بيتكوين|الذهب|ذهب|BTCUSD|XAUUSD|BITCOIN|GOLD|₿/gi,"FX Vol 20");
+  for(const id of ["shadowMarketSymbol","marketChartTitle"]){const el=document.getElementById(id);if(el)el.textContent=id==="marketChartTitle"?"FX Vol 20 · M1":"FX Vol 20"}
+ }
  if(viewed==="XAUUSD"){
   document.title=document.title.replace(/BTCUSD|BTC|BITCOIN/gi,"GOLD");
   for(const el of document.querySelectorAll(".ss-meta b,.ss-meta span,.ss-menu-footer,.ss-foot span,.ss-menu a span,.ss-hero-right .ss-account span,.eyebrow,.chart-foot")){
@@ -93,6 +98,7 @@ async function mount(){
  try{
  const node=document.createElement("section");node.id="mm-selector";node.setAttribute("aria-label","اختيار سوق التداول");
  node.innerHTML='<div class="mm-options"><button type="button" id="mm-XAUUSD"><b>◆ الذهب · XAUUSD</b><small>جارٍ الفحص</small></button><button type="button" id="mm-BTCUSD"><b>₿ البيتكوين · BTCUSD</b><small>جارٍ الفحص</small></button></div><div class="mm-info"><b id="mm-market-state">جارٍ التحقق</b><a href="/?manage=1#ownerPairPanel">ربط السوق المعروض مع MT5 ↗</a></div>';
+ if(allowed.includes("FXVOL20")){const b=document.createElement("button");b.type="button";b.id="mm-FXVOL20";b.innerHTML="<b>FX Vol 20 · DEMO</b><small>جارٍ الفحص</small>";node.querySelector(".mm-options").append(b);}
  const style=document.createElement("style");style.textContent='#mm-selector{direction:rtl;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px;padding:7px 9px;border:1px solid #3566ae;border-radius:8px;background:linear-gradient(115deg,#08172e,#170b32);box-shadow:0 0 9px #236dff33;color:#edf4ff}#mm-selector .mm-options{display:flex;gap:6px;flex:1}#mm-selector button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;flex:1;min-width:0;background:#08132a;color:#dce8ff;border:1px solid #3d5c91;padding:7px 10px;border-radius:6px;font-size:12px;cursor:pointer}#mm-selector button.is-view{border-color:#b076ff;box-shadow:0 0 9px #a14fff77}#mm-selector button.is-active{border-color:#33ef82}#mm-selector button small{font-size:10px;color:#9eb7d9}#mm-selector button#mm-XAUUSD b{color:#f3cc69}#mm-selector button#mm-BTCUSD b{color:#ffae56}#mm-selector .mm-info{display:flex;flex-direction:column;gap:4px;font-size:11px;min-width:0}#mm-selector a{color:#bb9aff}#mm-selector button:disabled{opacity:.6}@media(max-width:650px){#mm-selector .mm-options{flex-basis:100%}#mm-selector .mm-info{font-size:10px}}';
  document.head.append(style);
  const hero=document.querySelector(".ss-market-strip,.ss-hero,.hero"),main=document.querySelector(".ss-studio")||document.body;
