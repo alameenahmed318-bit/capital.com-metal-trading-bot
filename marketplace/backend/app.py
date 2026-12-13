@@ -12,6 +12,7 @@ from hybrid_decision import fuse_live_decision
 import accuracy_v4
 import feedback_learning
 import master_ai
+import strategy_quality_shadow_runtime
 import master_entry_review
 import master_balanced
 import master_v2
@@ -1339,6 +1340,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "account_currency":str((item.get("account") or {}).get("currency",""))[:12],
                     "tick":item.get("tick",{}),"forming_candle":item.get("forming_candle"),
                     "candles":list(reversed(candles)),"strategy_decision":item.get("strategy_decision"),
+                    "strategy_quality_shadow":strategy_quality_shadow_runtime.latest(client_id,item.get("symbol"),(item.get("strategy_decision") or {}).get("bar_time")),
                     "engine_counts":{"strategies":len(STRATEGIES),"combinations":len(COMBINATIONS)},
                     "received_at":item["last_seen"],
                     "diagnostics":{"auth_ms":round((t_user-t0)*1000),"ban_check_ms":round((t_admin-t_user)*1000),"ban_check_source":"fresh_auth_user_record",
@@ -2586,6 +2588,7 @@ class Handler(SimpleHTTPRequestHandler):
                 bot_history=previous.get("bot_signal_history") or []
                 bot_dispatch_count=int(previous.get("bot_dispatch_count",0))
                 bot_new=False
+                quality_job=None
                 # A single engine ID holds one chart snapshot. Never re-use a
                 # prior XAUUSD decision/vote after the terminal switches to BTCUSD.
                 if (str(previous.get("symbol") or "").upper()!=str(data.get("symbol") or "").upper()
@@ -2682,6 +2685,10 @@ class Handler(SimpleHTTPRequestHandler):
                                 "execution_ready":False
                             }
                             strategy_last_bar=bar_time
+                            if safe.get("trade_mode")=="DEMO":
+                                quality_job=(active_symbol,data.get("timeframe"),bar_time,rates,strategy_weights,
+                                    combination_weights,mtf_bias,bot_report,{k:evaluated.get(k) for k in
+                                    ("decision","strategy_id","combination_id","confidence")})
                             # Persist bounded proof of weight usage in the candle EVALUATOR only.
                             # Neither this event nor its status grants trading permission.
                             learning_audit=decision_audit_event(
@@ -2801,6 +2808,11 @@ class Handler(SimpleHTTPRequestHandler):
                     "local_ai_advice":retain_current_local_ai_advice(previous.get("local_ai_advice"),strategy_decision,time.time()),
                     "strategy_last_bar":strategy_last_bar,
                     "received_at":now,"last_seen":now.isoformat()}
+                if quality_job and CONNECTIONS[client_id].get("owner_master_compatible") is True:
+                    try:
+                        strategy_quality_shadow_runtime.submit(client_id,*quality_job,owner=True,trade_mode=safe.get("trade_mode"))
+                    except Exception as shadow_error:
+                        print("QUALITY_SHADOW_WARNING:",type(shadow_error).__name__,flush=True)
                 if strategy_decision:
                     btc_learning_snapshot(client_id,active_symbol,data.get("timeframe"),sb)
                 return self.send_json(200,{"accepted":True,"telemetry":True,
