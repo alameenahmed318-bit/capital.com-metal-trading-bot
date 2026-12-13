@@ -18,4 +18,5 @@ jobs:
           python3 marketplace/backend/test_strategy_quality_v4.py
           python3 marketplace/backend/test_strategy_catalog_lab.py
           python3 marketplace/backend/test_vol20_specialist_shadow.py
-          python3 -m py_compile marketplace/backend/strategy_engine.py marketplace/backend/vol20_specialist_shadow.py
+          python3 marketplace/backend/test_strategy_quality_shadow_runtime.py
+          python3 -m py_compile marketplace/backend/app.py marketplace/backend/strategy_engine.py marketplace/backend/vol20_specialist_shadow.py marketplace/backend/strategy_quality_shadow_runtime.py
