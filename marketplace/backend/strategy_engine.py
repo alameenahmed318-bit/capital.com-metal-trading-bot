@@ -370,7 +370,21 @@ def build_ai_council(rates,votes=None,context=None,adaptive=None):
 
 from entry_evidence import closed_candle_pressure
 
-def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_weights=None,bot_signals=None,market_symbol="XAUUSD",research_policy=False,replacement_candidates=False):
+def quality_combo_key(combo, byid, member_id, side):
+    """Rank only a matching, actually supporting pair; no new entry gate."""
+    if combo["signal"] != side or member_id not in combo["member_ids"]:
+        return None
+    if byid[member_id]["signal"] != side:
+        return None
+    supporting = [byid[i] for i in combo["member_ids"] if byid[i]["signal"] == side]
+    # Reward breadth of real same-side signals, not inactive group members.
+    breadth = len(supporting) / len(combo["member_ids"])
+    strength = sum(max(0.0, min(1.5, m["adjusted_score"])) for m in supporting) / len(combo["member_ids"])
+    return (combo["confidence"] * combo["weight"] * (0.5 + 0.5 * breadth),
+            strength, combo["effective_weight"], -combo["id"])
+
+
+def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_weights=None,bot_signals=None,market_symbol="XAUUSD",research_policy=False,replacement_candidates=False,quality_v4=False):
     weights=weights or {}; combination_weights=combination_weights or {}; mtf_bias=mtf_bias or {}; context=analyze_market_context(rates)
     # Experimental replacements are opt-in. No change to the real account or
     # live decisions unless the operator explicitly turns on V2.
@@ -411,6 +425,14 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
         votes.append(vote)
         if sig in ("BUY","SELL"):candidates.append((score,s,sig,reason))
     byid={x["id"]:x for x in votes}; combo_votes=[]; cc={"BUY":0,"SELL":0,"WAIT":0}; cc_weighted={"BUY":0.0,"SELL":0.0,"WAIT":0.0}
+    # Candidate mode preserves stable strategy/combination IDs and old history.
+    # Count repeated membership once per evaluation; absent members cannot
+    # inflate directional evidence. The legacy mode remains unchanged.
+    member_frequency={}
+    if quality_v4:
+        for group in combinations:
+            for member in group["members"]:
+                member_frequency[member]=member_frequency.get(member,0)+1
     # Repeated members are NOT independent votes. Normalize the entire combination
     # council by the number of appearances of each underlying strategy.
     for combo in combinations:
@@ -424,6 +446,11 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
         # Average inverse-member frequency: even 1000 overlapping groups cannot
         # masquerade as 1000 independent confirmations.
         independent_weight=combo_weight*combo_independence[combo["id"]]
+        if quality_v4 and cs in ("BUY","SELL"):
+            supporting=[m for m in members if m["signal"]==cs]
+            independent_weight=(combo_weight*conf*
+                sum(max(0.0,min(1.5,m["adjusted_score"]))/member_frequency[m["id"]]
+                    for m in supporting)/len(members))
         cc[cs]+=1; cc_weighted[cs]+=independent_weight
         combo_votes.append({"id":combo["id"],"name":combo["name"],"members":combo_names[combo["id"]],"member_ids":list(combo["members"]),"signal":cs,"confidence":conf,"weight":combo_weight,"effective_weight":round(independent_weight,6),"reason":why})
         if catalog and combo.get("version"):combo_votes[-1]["catalog_version"]=combo["version"]
@@ -520,12 +547,19 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
         if not pool:continue
         _,best,_,trigger_reason=pool[0]
         supported_combo=best_combo.get(side)
+        if quality_v4:
+            eligible_pairs=[(quality_combo_key(combo,byid,best["id"],side),combo)
+                            for combo in combo_votes if combo["signal"]==side
+                            and best["id"] in combo["member_ids"]]
+            eligible_pairs=[(key,combo) for key,combo in eligible_pairs if key is not None]
+            supported_combo=max(eligible_pairs,key=lambda pair:pair[0])[1] if eligible_pairs else None
         directional_details[side]={
             "strategy_id":int(best["id"]),"strategy_name":best["name"],
             "combination_id":int(supported_combo["id"]) if supported_combo else 0,
             "reason_ar":trigger_reason}
     sid=int(chosen["id"]) if chosen else 0; name=chosen["name"] if chosen else "AZ MASTER BRAIN — 1000 COMBINATIONS"
-    selected_combo_id=int(best_combo[final]["id"]) if final in best_combo else 0
+    selected_combo_id=(directional_details.get(final,{}).get("combination_id",0)
+                       if quality_v4 else int(best_combo[final]["id"]) if final in best_combo else 0)
     council=build_ai_council(rates,votes,context,adaptive);council["direction"]=final
     council["seats"][-1]=(council["seats"][-1][0],{"BUY":"ميل للشراء","SELL":"ميل للبيع","WAIT":"انتظار وعدم استعجال"}[final],"القرار النهائي بعد سياسة AUTO وضوابط السوق")
     result={"effective_combination_votes":round(sum(cc_weighted.values()),3),"vote_method":"RESEARCH_SOFT_CONFIRMATION_V2" if research_policy else "FAMILY_20_PLUS_OVERLAP_NORMALIZED_COMBOS",
@@ -533,5 +567,8 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
         "directional_candidates":directional_details,
         "decision":final,"strategy_id":sid,"strategy_name":name,"combination_id":selected_combo_id,"reason_ar":reason,"confidence":max(0.,min(1.,agreement)),"entry_reference_price":float(rates[-1]["close"]),"entry_atr":float(context.get("atr",0.0)),"context":context,"adaptive":adaptive,"council":council,"votes":votes,"vote_summary":counts,"combination_votes":combo_votes,"combination_summary":cc,"family_votes":fv,"bot_evidence":{"counts":bot_counts,"active":bot_active,
            "role":"advisory_evidence_no_veto"},"mtf_bias":mtf_bias,"strategy_count":200,"combination_count":1000}
+    if quality_v4:
+        result["selection_policy"]="AZ_STRATEGY_QUALITY_V4_RESEARCH"
+        result["pair_attribution"]="MATCHING_ACTIVE_MEMBER_OR_ZERO"
     if catalog:result["catalog_version"]=catalog["version"]
     return result
