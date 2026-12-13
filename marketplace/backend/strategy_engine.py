@@ -385,7 +385,7 @@ def quality_combo_key(combo, byid, member_id, side):
             strength, combo["effective_weight"], -combo["id"])
 
 
-def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_weights=None,bot_signals=None,market_symbol="XAUUSD",research_policy=False,replacement_candidates=False,quality_v4=False):
+def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_weights=None,bot_signals=None,market_symbol="XAUUSD",research_policy=False,replacement_candidates=False,quality_v4=False,research_price_basis=None):
     weights=weights or {}; combination_weights=combination_weights or {}; mtf_bias=mtf_bias or {}; context=analyze_market_context(rates)
     # Experimental replacements are opt-in. No change to the real account or
     # live decisions unless the operator explicitly turns on V2.
@@ -569,6 +569,9 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
         "directional_candidates":directional_details,
         "decision":final,"strategy_id":sid,"strategy_name":name,"combination_id":selected_combo_id,"reason_ar":reason,"confidence":max(0.,min(1.,agreement)),"entry_reference_price":float(rates[-1]["close"]),"entry_atr":float(context.get("atr",0.0)),"context":context,"adaptive":adaptive,"council":council,"votes":votes,"vote_summary":counts,"combination_votes":combo_votes,"combination_summary":cc,"family_votes":fv,"bot_evidence":{"counts":bot_counts,"active":bot_active,
            "role":"advisory_evidence_no_veto"},"mtf_bias":mtf_bias,"strategy_count":200,"combination_count":1000}
+    if selected_market=="FXVOL20" and quality_v4:
+        from vol20_specialist_shadow import analyze as vol20_shadow
+        result["vol20_specialist_shadow"]=vol20_shadow(rates,market=selected_market,price_basis=research_price_basis)
     if quality_v4:
         result["selection_policy"]="AZ_STRATEGY_QUALITY_V4_RESEARCH"
         result["pair_attribution"]="MATCHING_ACTIVE_MEMBER_OR_ZERO"
