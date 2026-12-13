@@ -428,8 +428,9 @@ def evaluate_market(rates,weights=None,mtf_bias=None,mode='AUTO',combination_wei
     # Candidate mode preserves stable strategy/combination IDs and old history.
     # Count repeated membership once per evaluation; absent members cannot
     # inflate directional evidence. The legacy mode remains unchanged.
-    member_frequency={}
-    if quality_v4:
+    member_frequency=_MEMBER_FREQUENCY
+    if quality_v4 and catalog:
+        member_frequency={}
         for group in combinations:
             for member in group["members"]:
                 member_frequency[member]=member_frequency.get(member,0)+1
