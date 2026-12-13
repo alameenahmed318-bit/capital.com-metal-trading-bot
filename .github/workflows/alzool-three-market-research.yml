@@ -1,0 +1,21 @@
+name: Three market strategy research checks
+on:
+  push:
+    branches:
+      - work/alzool-three-market-quality-20261213
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Isolated regression tests
+        run: |
+          python3 marketplace/backend/test_strategy_quality_v4.py
+          python3 marketplace/backend/test_strategy_catalog_lab.py
+          python3 marketplace/backend/test_vol20_specialist_shadow.py
+          python3 -m py_compile marketplace/backend/strategy_engine.py marketplace/backend/vol20_specialist_shadow.py
