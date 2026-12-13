@@ -35,3 +35,27 @@ variable costs, compare drawdown and entry frequency, and review the winning
 research configuration on an untouched holdout. Never rewrite existing
 combination IDs; new membership needs a separately versioned catalog and
 new outcome attribution.
+
+## V5 catalog rebuild research (December 13)
+
+The separate catalog lab learns membership from training-only net payoff and
+signal overlap, retaining five distinct strategy families, limiting repeat
+membership to 80 groups, and proposing up to 3,000 groups per market. It
+returns up to 1,000 positive-training groups; if evidence is insufficient it
+returns fewer or none rather than filling with unvalidated groups. Catalog
+identifiers include the market and membership digest; they never replace
+existing numeric live identifiers. The chronological validation/test sets
+do not participate in catalog selection.
+
+```
+python marketplace/backend/test_strategy_catalog_lab.py
+python marketplace/backend/strategy_catalog_lab.py gold_m1.csv --symbol XAUUSD --cost YOUR_POSITIVE_PRICE_COST --output gold_catalog.json
+python marketplace/backend/strategy_catalog_lab.py btc_m1.csv --symbol BTCUSD --cost YOUR_POSITIVE_PRICE_COST --output btc_catalog.json
+```
+
+Run with the original strategy catalog (unset ALZOOL_REPLACEMENTS_V2).
+The group-only lab uses equal-weight directional signals for both catalogs,
+not the full master entry/exit path. Do not equate sums across overlapping
+groups with portfolio returns. A separate actual-tick execution validation
+and controlled demo rollout remain necessary. The branch-scoped Actions
+workflow runs regression tests without any deployment or trading permissions.
