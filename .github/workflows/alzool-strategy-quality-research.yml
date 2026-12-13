@@ -1,0 +1,21 @@
+name: AL-ZOOL research quality checks
+on:
+  push:
+    branches:
+      - work/alzool-strategy-quality-v4-20261213
+permissions:
+  contents: read
+jobs:
+  research-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile research modules
+        run: python3 -m py_compile marketplace/backend/strategy_engine.py marketplace/backend/strategy_quality_lab.py marketplace/backend/strategy_catalog_lab.py
+      - name: Run regression checks only
+        run: |
+          python3 marketplace/backend/test_strategy_quality_v4.py
+          python3 marketplace/backend/test_strategy_catalog_lab.py
